@@ -7,5 +7,6 @@ dist/
 *.dxf
 !tests/fixtures/*.dxf
 *.pdf
+!frontend/engine/fonts/*
 *.bak
 .env

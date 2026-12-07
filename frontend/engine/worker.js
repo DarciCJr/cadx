@@ -20,7 +20,19 @@ async function boot() {
   return JSON.parse(wc.status());
 }
 
-function pyMessage(err) { // última linha do traceback, sem o nome da exceção
+let plotReady = null;
+function plotSetup() { // só na primeira plotagem: Pillow (addon de desenho) e a fonte do texto
+  return (plotReady ||= (async () => {
+    await py.loadPackage("pillow");
+    const ttf = new Uint8Array(await (await fetch(new URL("fonts/DejaVuSans.ttf", import.meta.url))).arrayBuffer());
+    py.FS.mkdirTree("/home/pyodide/fonts");
+    py.FS.writeFile("/home/pyodide/fonts/DejaVuSans.ttf", ttf);
+    wc.use_fonts("/home/pyodide/fonts");
+  })().catch((e) => { plotReady = null; throw e; }));
+}
+
+function pyMessage(err) { // última linha do traceback, sem o nome da exceção (o texto completo vai para o console)
+  console.error(err);
   const lines = String(err && err.message || err).trim().split("\n").filter(Boolean);
   return (lines[lines.length - 1] || "erro").replace(/^[\w.]*(Error|Exception):\s*/, "");
 }
@@ -29,7 +41,7 @@ const FN = {
   status: () => ready,
   open: async (name, buf) => { const data = py.toPy(new Uint8Array(buf)); try { return wc.open_bytes(name, data); } finally { data.destroy(); } },
   save: async (json) => wc.save(json),
-  plot: async (layout, mono) => wc.plot_svg(layout, mono),
+  plot: async (layout, mono) => { await plotSetup(); return wc.plot_svg(layout, mono); },
   extract: async (kind) => wc.extract(kind),
   close: async () => { wc.close(); return null; },
 };

@@ -1,0 +1,83 @@
+name: Testes e deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-producao
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      # sem o ODA File Converter o teste de DWG é pulado; o resto roda igual ao local
+      - name: Testes
+        run: python -m pytest tests -q
+
+      - name: Montar a versão web (dist/)
+        run: python tools/build_web.py dist
+
+      - name: Conferir secrets de FTP
+        if: github.event_name != 'pull_request'
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          faltam=""
+          [ -z "$FTP_SERVER" ] && faltam="$faltam FTP_SERVER"
+          [ -z "$FTP_USERNAME" ] && faltam="$faltam FTP_USERNAME"
+          [ -z "$FTP_PASSWORD" ] && faltam="$faltam FTP_PASSWORD"
+          if [ -n "$faltam" ]; then
+            echo "::error::Faltam os secrets:$faltam (Settings › Secrets and variables › Actions). Mesmos valores usados nos repositórios curto/bess."
+            exit 1
+          fi
+
+      # Descobre a pasta de destino: a conta FTP pode começar na raiz (com public_html/) ou já dentro dela.
+      # A variável de repositório FTP_SERVER_DIR, se definida, tem prioridade.
+      - name: Detectar pasta no servidor
+        id: ftp
+        if: github.event_name != 'pull_request'
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          OVERRIDE: ${{ vars.FTP_SERVER_DIR }}
+        run: |
+          if [ -n "$OVERRIDE" ]; then dir="$OVERRIDE"; else
+            lista=$(curl -sS --connect-timeout 25 --max-time 90 --ftp-pasv --user "$FTP_USERNAME:$FTP_PASSWORD" "ftp://$FTP_SERVER/" --list-only) || {
+              echo "::error::Login FTP falhou em $FTP_SERVER (confira os secrets ou o bloqueio de IP no hPanel)."; exit 1; }
+            if echo "$lista" | tr -d '\r' | grep -qx 'public_html'; then dir='/public_html/cad/'; else dir='/cad/'; fi
+          fi
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "Destino: $dir"
+
+      # O site é servido em https://araxaeletrica.com.br/cad/ (Hostinger, só arquivos estáticos).
+      # Variáveis de repositório opcionais: FTP_SERVER_DIR, FTP_PROTOCOL (ftp | ftps), FTP_PORT.
+      - name: Enviar por FTP
+        if: github.event_name != 'pull_request'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ${{ vars.FTP_PROTOCOL || 'ftp' }}
+          port: ${{ vars.FTP_PORT || 21 }}
+          local-dir: ./dist/
+          server-dir: ${{ steps.ftp.outputs.dir }}
+          dangerous-clean-slate: false
+          timeout: 120000

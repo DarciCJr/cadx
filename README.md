@@ -1,4 +1,4 @@
-# CADX — editor DWG simples (protótipo local)
+# CADX — editor DWG/DXF no navegador
 
 Abre um DWG/DXF no navegador, desenha e modifica no estilo CAD e salva em **DWG** (ou DXF), sempre como
 cópia `<nome>_AAAAMMDD_HHMM`. Também plota PDF (model ou layout) e extrai atributos/blocos/textos/layers em CSV.
@@ -8,7 +8,24 @@ cópia `<nome>_AAAAMMDD_HHMM`. Também plota PDF (model ou layout) e extrai atri
   movido, copiado, girado, escalado, espelhado, apagado e trocado de layer: a tela manda a operação e o
   servidor aplica no objeto original com o ezdxf, sem regravá-lo a partir da tela.
 
-## Rodar
+## Duas formas de usar
+
+| | Versão web | Versão local |
+|---|---|---|
+| Onde | https://araxaeletrica.com.br/cad/ | `iniciar.bat` → http://127.0.0.1:8765 |
+| Formato | **DXF** (abre e salva) | **DWG** e DXF (com o ODA File Converter) |
+| Onde o desenho é processado | no próprio navegador: o arquivo **não é enviado** a servidor nenhum | no servidor Python do próprio PC |
+| PDF / CSV | sim (PDF gerado no navegador) | sim |
+
+As duas usam o **mesmo motor** (`backend/drawing.py` + ezdxf). Na web ele roda em Python dentro do navegador
+(Pyodide, num Web Worker); a página detecta sozinha se há servidor local (`api/status`) e escolhe o modo.
+Na primeira visita a versão web baixa ~15 MB (Python + bibliotecas) e leva alguns segundos para ficar pronta;
+depois fica no cache do navegador.
+
+DWG na web depende de um conversor licenciado para uso em serviço (ver *Caminho para DWG na web*).
+Até lá: no AutoCAD, *Salvar como → DXF*, editar no CADX web e reabrir o DXF no AutoCAD.
+
+## Rodar local
 
 ```
 iniciar.bat            (ou: python -m uvicorn backend.app:app --port 8765)
@@ -57,13 +74,16 @@ A aba *Arquivo* lista os tipos de entidade e marca os não desenhados (3DSOLID, 
 ## Arquitetura
 
 ```
-frontend/   index.html, app.js, style.css   visualizador em canvas 2D, sem framework
+frontend/   index.html, app.js, style.css   editor em canvas 2D, sem framework
+            engine/worker.js  motor da versão web: Pyodide num Web Worker rodando backend/webcore.py
 backend/    app.py      API FastAPI (/api/open, /api/save, /api/download, /api/plot, /api/extract, DELETE /api/session)
             drawing.py  desenho → JSON para a tela; valida e aplica as edições (update/add/delete/ops por handle)
-            plot.py     PDF pelo addon de desenho do ezdxf (PyMuPDF)
+            plot.py     plotagem pelo addon de desenho do ezdxf: PDF (PyMuPDF, local) ou SVG (web → PDF no navegador)
+            webcore.py  as mesmas operações da API, sem servidor (usado pela versão web; testado no pytest)
             dwg_io.py   única camada que conhece DWG (conversor ODA)
-tests/      test_api.py, test_validacao.py  ponta a ponta + um teste por achado do Validacao_CADX.pdf
+tests/      test_api.py, test_validacao.py, test_webcore.py  ponta a ponta + um teste por achado da validação
 tools/      validar_lote.py  bateria em lote: abre, salva sem editar e compara estrutura (CSV)
+            build_web.py     monta a versão web estática (dist/)
 ```
 
 O cliente manda só o **diff** (entidades alteradas, novas e apagadas, e operações de transformação/cópia/
@@ -71,14 +91,27 @@ apagar/layer por handle); o servidor **valida tudo antes** (valor inválido = 42
 documento original e, se a gravação falhar, recarrega o estado anterior. Tudo que o editor não entende é preservado.
 Sessões são liberadas ao fechar a aba, após 4 h sem uso ou acima de 12 abertas.
 
-## Caminho para a web
+## Publicação (deploy)
 
-- Frontend já é web puro; backend já é HTTP. Falta: sessões persistentes (hoje ficam em memória),
-  autenticação, armazenamento de arquivos e deploy.
-- **Licença do conversor DWG é a decisão crítica**: o ODA File Converter gratuito não cobre uso em
-  produto comercial/servidor. Opções: associação ODA (Drawings SDK), Autodesk Platform Services
-  (Design Automation for AutoCAD, cobra por uso) ou LibreDWG (GPL, gravação DWG limitada).
-  Só `backend/dwg_io.py` muda.
+Repositório: https://github.com/DarciCJr/cadx. A cada push em `main`, o GitHub Actions
+(`.github/workflows/deploy.yml`) roda os testes, monta a versão web com `python tools/build_web.py dist`
+e envia `dist/` por FTP para a Hostinger (`public_html/cad/`, detectado sozinho).
+
+Secrets do repositório (Settings › Secrets and variables › Actions): `FTP_SERVER`, `FTP_USERNAME`, `FTP_PASSWORD`
+(os mesmos dos repositórios `curto`/`bess`). Variáveis opcionais: `FTP_SERVER_DIR`, `FTP_PROTOCOL`, `FTP_PORT`.
+
+Testar a versão web localmente: `python tools/build_web.py dist` e `python -m http.server -d dist 8790`
+(abrir http://127.0.0.1:8790; sem `/api`, a página entra no modo navegador).
+
+O build fixa as versões: Pyodide (em `tools/build_web.py`, carregado da jsDelivr) e ezdxf (`requirements.txt`, wheel
+baixado do PyPI com sha256 conferido e servido pelo próprio site). A fonte DejaVu Sans (`frontend/engine/fonts`,
+licença livre em `LICENSE-DejaVu.txt`) é usada no texto do PDF, porque o navegador não expõe fontes do sistema.
+
+## Caminho para DWG na web
+
+O ODA File Converter gratuito não cobre uso em serviço/servidor. Opções: associação ODA (Drawings SDK, que tem versão
+WebAssembly), Autodesk Platform Services (Design Automation, cobra por uso) ou LibreDWG (GPL, gravação DWG limitada).
+Só `backend/dwg_io.py` muda.
 
 ## Limitações conhecidas
 
@@ -91,5 +124,6 @@ Sessões são liberadas ao fechar a aba, após 4 h sem uso ou acima de 12 aberta
   preservada ao mover; editar o conteúdo pelo painel a substitui por texto simples.
 - 3DSOLID/REGION (ACIS), IMAGE e similares não são desenhados (são preservados). Viewport com recorte
   poligonal aparece como retângulo; vista 3D aparece como vista de topo.
-- Sessões ficam na memória do servidor: reiniciou, precisa reabrir o arquivo.
+- Sessões ficam na memória do servidor (local) ou da aba (web): fechou, precisa reabrir o arquivo.
+- Versão web: só DXF; desenho muito grande abre mais devagar que na versão local (Python no navegador).
 - Ainda não validado com DWGs reais da Araxá no AutoCAD (passo 3 do Validacao_CADX.pdf).

@@ -16,7 +16,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from . import drawing, dwg_io, plot
+from . import drawing, dwg_io
 
 _S: dict = {}  # um desenho aberto por aba
 
@@ -79,7 +79,22 @@ def save(changes_json: str) -> str:
                       ensure_ascii=False, separators=(",", ":"))
 
 
+_FONTS_READY = False
+
+
+def use_fonts(folder: str) -> None:
+    """No navegador não há fontes do sistema: registra as fontes que acompanham o site (DejaVu Sans)."""
+    global _FONTS_READY
+    from ezdxf.fonts import fonts
+
+    fonts.font_manager.clear()
+    fonts.font_manager.build([folder], support_dirs=False)
+    _FONTS_READY = True
+
+
 def plot_svg(layout: str = "Model", mono: bool = True) -> str:
+    from . import plot  # addon de desenho (precisa do Pillow): só carregado ao plotar
+
     svg, w, h = plot.svg_page(_S["doc"], layout, mono)
     return json.dumps({"svg": svg, "w": w, "h": h, "file": f"{Path(_S['name']).stem}_{layout}_{_stamp()}.pdf"})
 
