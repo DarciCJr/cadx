@@ -58,6 +58,8 @@ jobs:
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
           OVERRIDE: ${{ vars.FTP_SERVER_DIR }}
         run: |
+          # só os tamanhos (nunca os valores), para conferir se o secret foi colado inteiro
+          echo "Usuario tem ${#FTP_USERNAME} caracteres; senha tem ${#FTP_PASSWORD} caracteres."
           if [ -n "$OVERRIDE" ]; then dir="$OVERRIDE"; else
             lista=$(curl -sS --connect-timeout 25 --max-time 90 --ftp-pasv --user "$FTP_USERNAME:$FTP_PASSWORD" "ftp://$FTP_SERVER/" --list-only) || {
               echo "::error::Login FTP falhou em $FTP_SERVER (confira os secrets ou o bloqueio de IP no hPanel)."; exit 1; }
