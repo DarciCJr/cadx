@@ -1,6 +1,7 @@
 # versão local (servidor FastAPI). A versão web usa o mesmo ezdxf dentro do navegador (tools/build_web.py).
 ezdxf==1.4.5
 PyMuPDF>=1.24
+Pillow>=10
 fastapi>=0.115
 uvicorn>=0.30
 python-multipart>=0.0.9
