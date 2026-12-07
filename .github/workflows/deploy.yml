@@ -60,8 +60,12 @@ jobs:
         run: |
           # só os tamanhos (nunca os valores), para conferir se o secret foi colado inteiro
           echo "Usuario tem ${#FTP_USERNAME} caracteres; senha tem ${#FTP_PASSWORD} caracteres."
+          # limpa o host: tira espaços/quebras de linha, prefixo ftp:// ou ftps:// e barra/caminho no fim
+          host=$(printf '%s' "$FTP_SERVER" | tr -d '[:space:]' | sed -E 's#^[a-zA-Z]+://##; s#/.*$##')
+          echo "Host FTP tem ${#host} caracteres (secret original: ${#FTP_SERVER})."
+          echo "host=$host" >> "$GITHUB_OUTPUT"
           if [ -n "$OVERRIDE" ]; then dir="$OVERRIDE"; else
-            lista=$(curl -sS --connect-timeout 25 --max-time 90 --ftp-pasv --user "$FTP_USERNAME:$FTP_PASSWORD" "ftp://$FTP_SERVER/" --list-only) || {
+            lista=$(curl -sS --connect-timeout 25 --max-time 90 --ftp-pasv --user "$FTP_USERNAME:$FTP_PASSWORD" "ftp://$host/" --list-only) || {
               echo "::error::Login FTP falhou em $FTP_SERVER (confira os secrets ou o bloqueio de IP no hPanel)."; exit 1; }
             if echo "$lista" | tr -d '\r' | grep -qx 'public_html'; then dir='/public_html/cad/'; else dir='/cad/'; fi
           fi
@@ -74,7 +78,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.FTP_SERVER }}
+          server: ${{ steps.ftp.outputs.host || secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
           protocol: ${{ vars.FTP_PROTOCOL || 'ftp' }}
