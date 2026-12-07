@@ -1,0 +1,57 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font: 13px "Segoe UI", system-ui, sans-serif; color: #e6e6e6; background: #1e2329; }
+body { display: grid; grid-template-rows: auto 1fr auto; }
+#toolbar { display: flex; align-items: center; gap: 4px 10px; padding: 5px 10px; background: #2b323a; border-bottom: 1px solid #111; flex-wrap: wrap; }
+.brand { color: #6cb6ff; margin-right: 8px; letter-spacing: 1px; }
+button, .btn, select, #find { background: #3a434d; color: #e6e6e6; border: 1px solid #4a545f; border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
+#find { cursor: text; width: 190px; }
+button:hover, .btn:hover { background: #46515c; }
+button:disabled { opacity: .45; cursor: default; }
+.tool.active { background: #2f6db3; border-color: #4f8ed6; }
+.primary { background: #2e7d4f; border-color: #3d9a64; }
+.sep { width: 1px; height: 22px; background: #4a545f; margin: 0 4px; }
+#status { margin-left: auto; color: #aab; }
+main { display: grid; grid-template-columns: 1fr 280px; min-height: 0; }
+#stage { position: relative; min-width: 0; min-height: 0; }
+#cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #0f1215; cursor: none; }
+#vpBadge { position: absolute; left: 10px; top: 8px; padding: 3px 8px; border-radius: 4px; background: #2f6db3cc; font-size: 12px; pointer-events: none; }
+#side { background: #252b31; border-left: 1px solid #111; display: flex; flex-direction: column; min-height: 0; }
+#tabs { display: flex; border-bottom: 1px solid #111; }
+.tab { flex: 1; border: 0; border-radius: 0; background: transparent; padding: 7px 4px; color: #8a96a3; }
+.tab.active { color: #e6e6e6; box-shadow: inset 0 -2px #4f8ed6; }
+.pane { padding: 8px 12px; overflow: auto; flex: 1; }
+.pane label { display: block; margin: 6px 0 2px; color: #aab4bf; }
+.pane input, .pane textarea, .pane select { width: 100%; background: #1b2025; color: #eee; border: 1px solid #4a545f; border-radius: 3px; padding: 4px; font: inherit; }
+.pane .row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.row2 { display: flex; gap: 6px; margin-bottom: 8px; }
+.lay { display: grid; grid-template-columns: 16px 12px 1fr auto; gap: 6px; align-items: center; padding: 2px 0; color: #dfe4ea; cursor: pointer; }
+.lay input { width: auto; margin: 0; }
+.lay .sw { width: 12px; height: 12px; border: 1px solid #000; }
+.lay .n { color: #7d8894; font-size: 11px; }
+.lay.off { color: #6f7883; }
+table.types { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+table.types td, table.types th { padding: 2px 4px; border-bottom: 1px solid #333b44; text-align: right; }
+table.types td:first-child, table.types th:first-child { text-align: left; }
+.nd { color: #e08a6a; }
+.muted { color: #7d8894; }
+#foot { background: #2b323a; border-top: 1px solid #111; font-size: 12px; }
+#spaces { display: flex; gap: 2px; padding: 3px 8px 0; background: #22282e; }
+#spaces button { border-radius: 4px 4px 0 0; border-bottom: 0; padding: 3px 12px; font-size: 12px; background: #2b323a; color: #aab; }
+#spaces button.active { background: #3a434d; color: #fff; }
+#history { padding: 2px 10px; color: #9aa6b2; font-family: Consolas, monospace; white-space: pre; max-height: 3.9em; overflow: hidden; background: #1b2025; }
+#cmdline { display: flex; align-items: center; gap: 6px; padding: 2px 10px; background: #1b2025; border-top: 1px solid #333b44; font-family: Consolas, monospace; }
+#prompt { color: #ffd54f; white-space: nowrap; }
+#cmd { flex: 1; background: transparent; border: 0; color: #fff; font: inherit; outline: none; padding: 3px 0; }
+#bar { display: flex; align-items: center; gap: 10px; padding: 3px 10px; color: #aab; }
+#coords { font-family: Consolas, monospace; min-width: 250px; }
+.tgl { padding: 1px 8px; font-size: 11px; color: #7d8894; background: #2b323a; }
+.tgl.on { color: #fff; background: #2f6db3; border-color: #4f8ed6; }
+#dirty { margin-left: auto; color: #f0b44c; }
+.grp { display: flex; align-items: center; gap: 3px; padding-right: 8px; border-right: 1px solid #4a545f; }
+.grp button, .grp .btn, .grp select { padding: 3px 7px; }
+[data-cmd].active { background: #2f6db3; border-color: #4f8ed6; }
+.small { font-size: 11px; margin: 0 0 6px; }
+.lay .nm.cur { color: #ffd54f; font-weight: 600; }
+#selInfo { color: #4fc3ff; }
+.vtx { display: grid; grid-template-columns: 22px 1fr 1fr 1fr; gap: 3px; align-items: center; font-size: 11px; }
+.vtx input { padding: 2px; }

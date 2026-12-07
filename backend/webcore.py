@@ -1,0 +1,95 @@
+"""Motor da versão web: as mesmas operações da API (app.py), sem servidor.
+
+Roda dentro do navegador (Pyodide, num Web Worker). O arquivo do usuário fica no sistema de arquivos
+em memória do Pyodide e nunca sai do computador dele. Também roda em CPython: é testado no pytest.
+
+Funções recebem e devolvem texto JSON (fácil de passar entre Python e JavaScript).
+DWG passa pelo dwg_io como na versão local; sem conversor DWG no navegador, a versão web trabalha com DXF.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import shutil
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from . import drawing, dwg_io, plot
+
+_S: dict = {}  # um desenho aberto por aba
+
+
+def _stamp() -> str:
+    return f"{datetime.now():%Y%m%d_%H%M}"
+
+
+def _clean_name(name: str) -> str:
+    return re.sub(r"[<>:\"/\|?*\x00-\x1f&']", "_", Path(name or "desenho.dxf").name).strip(" .") or "desenho.dxf"
+
+
+def status() -> str:
+    return json.dumps({"dwg": dwg_io.dwg_available(), "web": True})
+
+
+def open_bytes(name: str, data: bytes) -> str:
+    name = _clean_name(name)
+    if Path(name).suffix.lower() not in (".dwg", ".dxf"):
+        raise ValueError("Envie um arquivo .dwg ou .dxf")
+    close()
+    work = Path(tempfile.mkdtemp(prefix="cadx_"))
+    src = work / name
+    src.write_bytes(bytes(data))
+    try:
+        doc = dwg_io.load(src)
+        out = drawing.to_json(doc)
+    except Exception as exc:
+        shutil.rmtree(work, ignore_errors=True)
+        raise ValueError(f"Falha ao abrir {name}: {exc}") from exc
+    _S.update(doc=doc, name=name, dir=work, state=src)
+    out.update(session="web", filename=name)
+    return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+
+
+def save(changes_json: str) -> str:
+    """Valida e aplica o diff; grava cópia <nome>_AAAAMMDD_HHMM; devolve o arquivo em base64."""
+    doc = _S["doc"]
+    changes = json.loads(changes_json)
+    fmt = changes.pop("format", "dxf")
+    for k in ("update", "delete", "add", "ops", "layers"):
+        changes.setdefault(k, [])
+    drawing.validate(doc, changes)  # ChangeError: nada aplicado
+    ext = ".dwg" if fmt == "dwg" and dwg_io.dwg_available() else ".dxf"
+    out = _S["dir"] / f"{Path(_S['name']).stem}_{_stamp()}{ext}"
+    try:
+        stats = drawing.apply_changes(doc, changes)
+        dwg_io.save(doc, out)
+        data = drawing.to_json(doc)
+    except Exception:
+        try:  # transação: volta ao último estado bom
+            _S["doc"] = dwg_io.load(_S["state"])
+        except Exception:
+            pass
+        raise
+    _S["state"] = out
+    data.update(session="web", filename=_S["name"])
+    return json.dumps({"file": out.name, "stats": stats, "drawing": data,
+                       "b64": base64.b64encode(out.read_bytes()).decode("ascii")},
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+def plot_svg(layout: str = "Model", mono: bool = True) -> str:
+    svg, w, h = plot.svg_page(_S["doc"], layout, mono)
+    return json.dumps({"svg": svg, "w": w, "h": h, "file": f"{Path(_S['name']).stem}_{layout}_{_stamp()}.pdf"})
+
+
+def extract(kind: str) -> str:
+    return json.dumps({"csv": drawing.extract_csv(_S["doc"], kind),
+                       "file": f"{Path(_S['name']).stem}_{kind}_{_stamp()}.csv"}, ensure_ascii=False)
+
+
+def close() -> None:
+    if _S.get("dir"):
+        shutil.rmtree(_S["dir"], ignore_errors=True)
+    _S.clear()

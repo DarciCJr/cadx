@@ -1,0 +1,95 @@
+# CADX — editor DWG simples (protótipo local)
+
+Abre um DWG/DXF no navegador, desenha e modifica no estilo CAD e salva em **DWG** (ou DXF), sempre como
+cópia `<nome>_AAAAMMDD_HHMM`. Também plota PDF (model ou layout) e extrai atributos/blocos/textos/layers em CSV.
+
+- **Editáveis por propriedade:** LINE, TEXT, MTEXT, CIRCLE, ARC, LWPOLYLINE do model space (e cotas novas).
+- **Qualquer objeto do model** (blocos com atributos, hachuras, cotas, tabelas, elipses, splines…) pode ser
+  movido, copiado, girado, escalado, espelhado, apagado e trocado de layer: a tela manda a operação e o
+  servidor aplica no objeto original com o ezdxf, sem regravá-lo a partir da tela.
+
+## Rodar
+
+```
+iniciar.bat            (ou: python -m uvicorn backend.app:app --port 8765)
+```
+Abrir http://127.0.0.1:8765
+
+Dependências: `pip install --user -r requirements.txt`
+
+## Conversor DWG (obrigatório para .dwg)
+
+DWG é formato fechado da Autodesk. O CADX converte DWG ↔ DXF com o **ODA File Converter**
+(gratuito, Open Design Alliance) e edita o DXF com o `ezdxf`. Sem ele, o CADX funciona só com DXF.
+
+Instalação (uma vez): https://www.opendesign.com/guestfiles/oda_file_converter
+ou `winget install ODA.ODAFileConverter`. O CADX procura o executável em:
+`%ODAFC_PATH%`, `C:\Program Files\ODA\ODAFileConverter*\`, `%LOCALAPPDATA%\Programs\ODAFileConverter\`
+e `cadx\tools\`.
+
+## Uso
+
+Interface no estilo CAD: **linha de comando** embaixo (digite em qualquer lugar; `Enter` ou `Espaço` executa,
+`Enter` vazio repete o último comando, `Esc` cancela, botão direito = `Enter` dentro de um comando).
+
+**Seleção:** clique adiciona; `Shift`+clique tira; arrastar no vazio da esquerda→direita = janela (só o que fica
+inteiro dentro), direita→esquerda = cruzamento (o que tocar); `Ctrl+A` tudo; `Esc` limpa. Arrastar um objeto
+selecionado move a seleção. Pan: botão do meio ou `Alt`+arrastar.
+
+| Grupo | Comandos (botão ou digitado) |
+|---|---|
+| Desenhar | Linha `L` · Polilinha `PL` (`F` fecha) · Retângulo `REC` · Círculo `C` (raio ou `D<valor>`) · Arco 3 pontos `A` · Texto `T` (`A` = altura) · Cota linear `DLI` · Cota alinhada `DAL` |
+| Modificar | Mover `M` · Copiar `CO` · Girar `RO` · Escala `SC` · Espelhar `MI` (`S/N` apaga originais) · Offset `O` · Aparar `TR` · Estender `EX` · Apagar `E`/`Del` · Desfazer `Ctrl+Z`/`U` · Refazer `Ctrl+Y` |
+| Pontos | clique ou `x,y` · `@dx,dy` · `@dist<ângulo` · só a distância (na direção do cursor) |
+| Auxílios | `F3` OSNAP (extremidade, meio, centro, quadrante, interseção, inserção) · `F8` ORTO (`Shift` inverte) · `F7` grade · `LWT` espessuras de linha |
+| Ver | roda · `+`/`−` · setas · `Z` ⏎ ou duplo clique no botão do meio = extensão · *Fundo* `B` · Localizar `Ctrl+F` · Medir `DI` |
+| Layers | aba *Layers*: liga/desliga; clique no nome = layer atual; *Novo* ou `LN` cria layer (nome + cor ACI); painel *Propriedades* troca o layer da seleção |
+| Layouts | abas *Model / Layout…*; duplo clique num viewport = MSPACE (edita o model por ali); `PS` volta; `EV` escala 1:N |
+| Saída | *Salvar* `Ctrl+S` (DWG/DXF) · *PDF* `PLOT` (espaço atual, escala do layout) · *CSV* (atributos, blocos, textos, layers) · *PNG* · *SVG* |
+
+O DWG é gravado na **mesma versão** do arquivo de origem.
+
+O que é desenhado: linhas, polilinhas (com bulge), arcos, círculos, elipses, splines, pontos, sólidos, hachuras
+(linhas reais do padrão; densa demais vira preenchimento translúcido), textos com alinhamento, blocos aninhados com
+atributos, cotas e leaders (pelo bloco gravado pelo CAD), tipos de linha tracejados e cor por layer/bloco/entidade.
+A aba *Arquivo* lista os tipos de entidade e marca os não desenhados (3DSOLID, IMAGE, XLINE…).
+
+## Arquitetura
+
+```
+frontend/   index.html, app.js, style.css   visualizador em canvas 2D, sem framework
+backend/    app.py      API FastAPI (/api/open, /api/save, /api/download, /api/plot, /api/extract, DELETE /api/session)
+            drawing.py  desenho → JSON para a tela; valida e aplica as edições (update/add/delete/ops por handle)
+            plot.py     PDF pelo addon de desenho do ezdxf (PyMuPDF)
+            dwg_io.py   única camada que conhece DWG (conversor ODA)
+tests/      test_api.py, test_validacao.py  ponta a ponta + um teste por achado do Validacao_CADX.pdf
+tools/      validar_lote.py  bateria em lote: abre, salva sem editar e compara estrutura (CSV)
+```
+
+O cliente manda só o **diff** (entidades alteradas, novas e apagadas, e operações de transformação/cópia/
+apagar/layer por handle); o servidor **valida tudo antes** (valor inválido = 422 e nada é aplicado), aplica no
+documento original e, se a gravação falhar, recarrega o estado anterior. Tudo que o editor não entende é preservado.
+Sessões são liberadas ao fechar a aba, após 4 h sem uso ou acima de 12 abertas.
+
+## Caminho para a web
+
+- Frontend já é web puro; backend já é HTTP. Falta: sessões persistentes (hoje ficam em memória),
+  autenticação, armazenamento de arquivos e deploy.
+- **Licença do conversor DWG é a decisão crítica**: o ODA File Converter gratuito não cobre uso em
+  produto comercial/servidor. Opções: associação ODA (Drawings SDK), Autodesk Platform Services
+  (Design Automation for AutoCAD, cobra por uso) ou LibreDWG (GPL, gravação DWG limitada).
+  Só `backend/dwg_io.py` muda.
+
+## Limitações conhecidas
+
+- Propriedades editáveis só em LINE, TEXT, MTEXT, CIRCLE, ARC, LWPOLYLINE; os demais objetos aceitam só
+  transformação, cópia, apagar e trocar layer. O papel (layout) é só leitura (ver, medir, plotar).
+- Aparar/Estender só em LINE; Offset em linha, círculo, arco e polilinha sem arcos.
+- Zoom/escala de viewport feito na tela não é gravado no arquivo.
+- PDF e CSV usam o último estado **salvo** (ou aberto): salve antes para incluir as edições.
+- Texto exibido em Arial (sem fontes SHX); MTEXT exibido sem formatação interna, mas a formatação é
+  preservada ao mover; editar o conteúdo pelo painel a substitui por texto simples.
+- 3DSOLID/REGION (ACIS), IMAGE e similares não são desenhados (são preservados). Viewport com recorte
+  poligonal aparece como retângulo; vista 3D aparece como vista de topo.
+- Sessões ficam na memória do servidor: reiniciou, precisa reabrir o arquivo.
+- Ainda não validado com DWGs reais da Araxá no AutoCAD (passo 3 do Validacao_CADX.pdf).

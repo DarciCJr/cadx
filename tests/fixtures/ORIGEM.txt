@@ -1,0 +1,2 @@
+acad_table_simple.dxf: exemplo público do repositório ezdxf (mozman/ezdxf, examples_dxf), licença MIT.
+Usado só para testar a abertura de ACAD_TABLE (o ezdxf não cria tabelas).

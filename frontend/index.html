@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>CADX</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header id="toolbar">
+  <div class="grp">
+    <strong class="brand">CADX</strong>
+    <label class="btn">Abrir<input id="file" type="file" accept=".dwg,.dxf" hidden></label>
+    <select id="fmt" title="Formato ao salvar"><option value="dwg">DWG</option><option value="dxf">DXF</option></select>
+    <button id="btnSave" class="primary" disabled title="Salvar como &lt;nome&gt;_AAAAMMDD_HHMM (Ctrl+S)">Salvar</button>
+    <button id="btnPlot" disabled title="Plotar o layout atual (ou o model em A3) em PDF — usa o último estado salvo">PDF</button>
+    <select id="extract" disabled title="Extrair dados do model space para CSV (Excel)">
+      <option value="">CSV…</option><option value="attribs">Atributos de blocos</option><option value="blocks">Contagem de blocos</option>
+      <option value="texts">Textos</option><option value="layers">Layers</option>
+    </select>
+    <button id="btnPng" title="Exportar a vista como PNG (2× a tela)">PNG</button>
+    <button id="btnSvg" title="Exportar a vista como SVG (layers visíveis)">SVG</button>
+  </div>
+  <div class="grp" title="Desenhar">
+    <button data-cmd="line" title="Linha (L)">Linha</button>
+    <button data-cmd="pline" title="Polilinha (PL)">Polilinha</button>
+    <button data-cmd="rect" title="Retângulo (REC)">Retângulo</button>
+    <button data-cmd="circle" title="Círculo (C)">Círculo</button>
+    <button data-cmd="arc" title="Arco por 3 pontos (A)">Arco</button>
+    <button data-cmd="text" title="Texto (T)">Texto</button>
+    <button data-cmd="dimlin" title="Cota linear (DLI)">Cota</button>
+    <button data-cmd="dimali" title="Cota alinhada (DAL)">Cota alin.</button>
+  </div>
+  <div class="grp" title="Modificar">
+    <button data-cmd="move" title="Mover (M)">Mover</button>
+    <button data-cmd="copy" title="Copiar (CO)">Copiar</button>
+    <button data-cmd="rotate" title="Girar (RO)">Girar</button>
+    <button data-cmd="scale" title="Escala (SC)">Escala</button>
+    <button data-cmd="mirror" title="Espelhar (MI)">Espelhar</button>
+    <button data-cmd="offset" title="Deslocamento paralelo (O)">Offset</button>
+    <button data-cmd="trim" title="Aparar linhas (TR)">Aparar</button>
+    <button data-cmd="extend" title="Estender linhas (EX)">Estender</button>
+    <button data-cmd="erase" title="Apagar (E / Del)">Apagar</button>
+    <button id="btnUndo" title="Desfazer (Ctrl+Z)">↶</button>
+    <button id="btnRedo" title="Refazer (Ctrl+Y)">↷</button>
+  </div>
+  <div class="grp" title="Ver">
+    <button data-cmd="measure" title="Medir distância (DI)">Medir</button>
+    <button id="btnZoomIn" title="Aproximar (+)">+</button>
+    <button id="btnZoomOut" title="Afastar (−)">−</button>
+    <button id="btnFit" title="Zoom extensão (Z · duplo clique no botão do meio)">Ext.</button>
+    <button id="btnBg" title="Fundo escuro / claro (B)">Fundo</button>
+    <label>Layer <select id="layer" title="Layer atual (novos objetos)"></select></label>
+    <input id="find" type="search" placeholder="Localizar (Ctrl+F)" title="Enter = próximo · Shift+Enter = anterior">
+    <span id="findCount" class="muted"></span>
+  </div>
+  <span id="status"></span>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="vpBadge" hidden></div>
+  </div>
+  <aside id="side">
+    <nav id="tabs">
+      <button data-tab="props" class="tab active">Propriedades</button>
+      <button data-tab="layers" class="tab">Layers</button>
+      <button data-tab="info" class="tab">Arquivo</button>
+    </nav>
+    <section id="tab-props" class="pane">
+      <div id="propBody"><p class="muted">Nada selecionado.</p></div>
+    </section>
+    <section id="tab-layers" class="pane" hidden>
+      <div class="row2"><button id="layAll">Todos</button><button id="layNone">Nenhum</button><button id="layNew">Novo layer</button></div>
+      <p class="muted small">Clique no nome = layer atual · caixa = liga/desliga na tela</p>
+      <div id="layerList" class="muted">Nenhum arquivo aberto.</div>
+    </section>
+    <section id="tab-info" class="pane" hidden>
+      <div id="fileInfo" class="muted">Nenhum arquivo aberto.</div>
+    </section>
+  </aside>
+</main>
+<footer id="foot">
+  <div id="spaces"></div>
+  <div id="history"></div>
+  <div id="cmdline"><span id="prompt">Comando:</span><input id="cmd" autocomplete="off" spellcheck="false"></div>
+  <div id="bar">
+    <span id="coords">x: – y: –</span>
+    <button id="tglGrid" class="tgl" title="Grade (F7)">GRADE</button>
+    <button id="tglOrtho" class="tgl" title="Orto (F8; Shift inverte)">ORTO</button>
+    <button id="tglSnap" class="tgl on" title="Snap a objetos: extremidade, meio, centro, quadrante, interseção, inserção (F3)">OSNAP</button>
+    <button id="tglLwt" class="tgl" title="Mostrar espessuras de linha">ESP</button>
+    <span id="selInfo"></span>
+    <span id="hint">Abra um arquivo para começar.</span>
+    <span id="dirty"></span>
+  </div>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

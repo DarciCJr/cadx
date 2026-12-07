@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+# desenhos de clientes nunca entram no repositório (dado de terceiros); só fixtures públicas de teste
+*.dwg
+*.dxf
+!tests/fixtures/*.dxf
+*.pdf
+*.bak
+.env
