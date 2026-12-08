@@ -91,6 +91,23 @@ o pedido inteiro antes de gravar (tudo ou nada) e grava sempre uma cópia `_AAAA
 O modelo é gerado de um desenho entregue: `python tools/gerar_modelo_padrao.py <exemplo> <pasta> [--logo-araxa <png>]`
 (atual: a partir do `8656-BS-000-E0-DI-0001-00` e do `modelos/logo ara.png`). Mudou o padrão da empresa? Gere de novo a partir de um desenho no padrão novo.
 
+### Diagrama unifilar BESS gerado por dados
+
+`python tools/gerar_unifilar.py <dados.json> <MODELO_ARAXA_A1.dxf> <saida.dxf>` desenha o unifilar inteiro de uma usina
+BESS (SU em circuitos de 34,5 kV) sobre o modelo padrão: o JSON é a fonte única (comprimentos, cabos, SU futuras);
+potências por trecho, totais, MWh e contagens são calculados. Exemplo de dados: `unifilar/8656_BESS_Milagres.json` na
+pasta de documentos do OneDrive (dado de cliente, fora do repositório).
+
+- **02 Diagrama geral** — uma coluna por circuito, de cima para baixo como a energia caminha (SE → linha aérea → SU1 →
+  SU3), potência acumulada em cada trecho, BESS agrupados, SU futura tracejada e os números da usina em destaque.
+- **03 SU típica** — faixas por nível de tensão (MT · BT · CC): o trafo fica na divisa MT/BT e os PCS na divisa BT/CC;
+  ficha técnica e variantes (SU de passagem C+C+V, de ponta C+V).
+- **04 Circuitos** — trecho-tipo A…E e tabela de cabos de todos os circuitos, com barra de comprimento e totais.
+
+Cores por nível de tensão em layers `ARX-UNI-*` e espessura diferente por nível (no PDF monocromático a hierarquia
+continua pela espessura e tipo de linha). Usa os símbolos da biblioteca do modelo; símbolo que faltar vira um quadrado
+com o nome.
+
 Documento de teste: `CADX_TESTE_ARAXA.dwg/.dxf` na pasta de documentos do OneDrive (gerado por
 `python tools/gerar_documento_teste.py <dwg no template> <pasta>`).
 
@@ -115,6 +132,7 @@ tools/      validar_lote.py  bateria em lote: abre, salva sem editar e compara e
                              sem dado do projeto de origem
             gerar_modelo_padrao.py  MODELO_ARAXA_A1 (capa + folha, carimbo com textos-guia, blocos, espaço do logo)
                              a partir de um desenho entregue no padrão
+            gerar_unifilar.py  diagrama unifilar BESS (geral, SU típica, circuitos) a partir de um JSON de dados
             build_web.py     monta a versão web estática (dist/)
 ```
 
