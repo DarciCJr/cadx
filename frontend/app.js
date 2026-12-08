@@ -1900,7 +1900,7 @@ async function save() {
   } catch (e) { status("Erro: " + e.message); alert(e.message); }
 }
 $("btnSave").onclick = save;
-function status(t) { $("status").textContent = t; }
+function status(t) { const s = $("status"); s.textContent = t; s.title = t; }
 
 startEngine();
 new ResizeObserver(resize).observe($("stage"));

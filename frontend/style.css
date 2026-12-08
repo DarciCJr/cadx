@@ -10,7 +10,8 @@ button:disabled { opacity: .45; cursor: default; }
 .tool.active { background: #2f6db3; border-color: #4f8ed6; }
 .primary { background: #2e7d4f; border-color: #3d9a64; }
 .sep { width: 1px; height: 22px; background: #4a545f; margin: 0 4px; }
-#status { margin-left: auto; color: #aab; }
+#status { margin-left: auto; color: #aab; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#layer { max-width: 190px; }  /* nome de layer comprido não alarga a barra */
 main { display: grid; grid-template-columns: 1fr 280px; min-height: 0; }
 #stage { position: relative; min-width: 0; min-height: 0; }
 #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #0f1215; cursor: none; }
