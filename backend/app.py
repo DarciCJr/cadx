@@ -106,6 +106,8 @@ class SaveRequest(BaseModel):
     add: list[dict] = []
     ops: list[dict] = []
     layers: list[dict] = []
+    sheets: list[dict] = []  # layouts novos: [{"from": "FL-01", "name": "FL-03"}]
+    views: list[dict] = []  # reenquadrar viewport: [{"layout", "h", "center", "height"}]
     format: str = "dwg"  # dwg | dxf
 
 

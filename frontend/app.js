@@ -20,7 +20,7 @@ const BIG = 20000; // acima disso, pan/zoom deslocam a imagem e redesenham ao pa
 const S = {
   doc: null, model: [], layouts: [], groups: new Map(),
   space: "Model", views: {}, vp: null,
-  layerOn: new Set(), newLayers: [], ops: [],
+  layerOn: new Set(), newLayers: [], ops: [], sheets: [], vpBase: new Map(),
   baseline: new Map(),
   bg: "dark", ortho: false, osnap: true, grid: false, lwt: false,
   cmd: null, sel: new Set(), ask: null,
@@ -243,7 +243,7 @@ function fit() {
     const nk = 0.95 * Math.min(S.vp.width / Math.max(b[2] - b[0], 1e-9), S.vp.height / Math.max(b[3] - b[1], 1e-9));
     const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], rc = [Rm[0] * c[0] + Rm[2] * c[1], Rm[1] * c[0] + Rm[3] * c[1]];
     S.vp.m = [Rm[0] * nk, Rm[1] * nk, Rm[2] * nk, Rm[3] * nk, S.vp.center[0] - nk * rc[0], S.vp.center[1] - nk * rc[1]];
-    S.vp.scale = nk; updateBadge(); draw(); return;
+    S.vp.scale = nk; updateBadge(); updateDirty(); draw(); return;
   }
   const L = layout();
   let b = null;
@@ -255,6 +255,7 @@ function fit() {
   draw();
 }
 function viewChanged() {
+  if (S.vp && !S.vp.locked) { clearTimeout(S.dirtyT); S.dirtyT = setTimeout(updateDirty, 300); } // reenquadro conta como alteração
   if ((S.vp && !S.vp.locked) || S.model.length < BIG) { draw(); return; }
   S.interacting = true; clearTimeout(S.idleT);
   S.idleT = setTimeout(() => { S.interacting = false; draw(); }, 160);
@@ -620,16 +621,17 @@ const EDIT_KEYS = ["layer", "start", "end", "text", "height", "rotation", "inser
 const snapshot = (e) => JSON.stringify(EDIT_KEYS.reduce((o, k) => (k in e ? (o[k] = e[k], o) : o), {}));
 
 function change() {
-  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [] };
+  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [] };
   ch.mod = (e) => { if (!ch.mods.has(e) && !ch.added.includes(e)) ch.mods.set(e, clone(e)); return e; };
   ch.add = (e) => { S.model.push(e); ch.added.push(e); return e; };
   ch.remove = (e) => { const i = S.model.indexOf(e); if (i >= 0) { S.model.splice(i, 1); ch.removed.push([e, i]); } };
   ch.op = (o) => { S.ops.push(o); ch.ops.push(o); };
   ch.layer = (l) => { S.newLayers.push(l); S.doc.layers.push(l.info); S.layerOn.add(l.name); ch.layers.push(l); };
+  ch.sheet = (op, L) => { S.sheets.push(op); S.layouts.push(L); ch.sheets.push([op, L]); };
   return ch;
 }
 function commit(ch, label) {
-  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length) return;
+  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length) return;
   ch.after = new Map([...ch.mods.keys()].map((e) => [e, clone(e)]));
   ch.label = label; S.undo.push(ch); if (S.undo.length > 300) S.undo.shift(); S.redo = [];
   afterChange();
@@ -642,6 +644,10 @@ function undo() {
   for (const [e, i] of [...ch.removed].reverse()) S.model.splice(i, 0, e);
   for (const o of ch.ops) S.ops.splice(S.ops.lastIndexOf(o), 1);
   for (const l of ch.layers) { S.newLayers.splice(S.newLayers.indexOf(l), 1); S.doc.layers.splice(S.doc.layers.indexOf(l.info), 1); }
+  for (const [op, L] of [...ch.sheets].reverse()) {
+    S.sheets.splice(S.sheets.indexOf(op), 1); S.layouts.splice(S.layouts.indexOf(L), 1);
+    if (S.space === L.name) { S.space = op.from; S.vp = null; S.sel.clear(); }
+  }
   S.redo.push(ch); log(`Desfeito: ${ch.label || "edição"}`); afterChange();
 }
 function redo() {
@@ -651,9 +657,10 @@ function redo() {
   for (const [e] of ch.removed) { const i = S.model.indexOf(e); if (i >= 0) S.model.splice(i, 1); }
   for (const o of ch.ops) S.ops.push(o);
   for (const l of ch.layers) { S.newLayers.push(l); S.doc.layers.push(l.info); }
+  for (const [op, L] of ch.sheets) { S.sheets.push(op); S.layouts.push(L); }
   S.undo.push(ch); log(`Refeito: ${ch.label || "edição"}`); afterChange();
 }
-function afterChange() { rebuildIndex(); updateDirty(); refreshLayers(); showProps(); updateSelInfo(); draw(); }
+function afterChange() { rebuildIndex(); renderSpaces(); updateBadge(); updateDirty(); refreshLayers(); showProps(); updateSelInfo(); draw(); }
 
 const isEd = (items) => items.length === 1 && items[0].editable;
 /** aplica uma matriz aos objetos: editáveis no próprio objeto; demais viram operação para o servidor */
@@ -696,7 +703,7 @@ function setLayerKeys(keys, name) {
 }
 
 function diff() {
-  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })) };
+  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews() };
   for (const e of S.model) {
     if (!e.editable) continue;
     if (String(e.handle).startsWith("new-")) { const o = clone(e); if (o.type === "DIM") o.type = "DIMENSION"; ch.add.push(o); continue; }
@@ -706,11 +713,22 @@ function diff() {
   for (const h of S.baseline.keys()) if (!cur.has(h)) ch.delete.push(h);
   return ch;
 }
-function dirtyCount() { const d = diff(); return d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length; }
+/** viewports reenquadrados (destravado + zoom/pan): centro no model e altura da vista, para gravar */
+const vpSavable = (vp) => vp.top_view !== false && !vp.twist;
+function vpViews() {
+  const out = [];
+  for (const L of S.layouts) for (const vp of L.viewports) {
+    if (!vpSavable(vp) || JSON.stringify(vp.m) === S.vpBase.get(vp)) continue;
+    out.push({ layout: L.name, h: vp.handle, center: ap(inv(vp.m), vp.center), height: vp.height / scaleOf(vp.m) });
+  }
+  return out;
+}
+function dirtyCount() { const d = diff(); return d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length; }
 function updateDirty() {
   if (!S.doc) return;
-  const d = diff();
-  $("dirty").textContent = dirtyCount() ? `Não salvo: ${d.update.length} editadas · ${d.add.length} novas · ${d.delete.length} apagadas · ${d.ops.length} operações em blocos/outros` : "";
+  const d = diff(), parts = [[d.update, "editada(s)"], [d.add, "nova(s)"], [d.delete, "apagada(s)"], [d.ops, "operação(ões) em blocos/outros"],
+    [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.views, "viewport(s) reenquadrado(s)"]].filter(([a]) => a.length);
+  $("dirty").textContent = parts.length ? "Não salvo: " + parts.map(([a, t]) => `${a.length} ${t}`).join(" · ") : "";
 }
 
 // ------------------------------------------------------------ painel lateral
@@ -871,8 +889,71 @@ function renderInfo() {
 function renderSpaces() {
   const box = $("spaces"); box.innerHTML = "";
   if (!S.doc) return;
+  const fresh = new Set(S.sheets.map((o) => o.name));
   for (const name of ["Model", ...S.layouts.map((l) => l.name)])
-    box.append(el("button", { textContent: name, className: name === S.space ? "active" : "", onclick: () => setSpace(name) }));
+    box.append(el("button", {
+      textContent: fresh.has(name) ? name + " *" : name, onclick: () => setSpace(name),
+      className: (name === S.space ? "active" : "") + (fresh.has(name) ? " fresh" : ""),
+      title: fresh.has(name) ? "Layout novo: vai para o arquivo ao salvar (Ctrl+Z desfaz)" : name === "Model" ? "" : "Botão direito: duplicar este layout",
+      oncontextmenu: (ev) => { ev.preventDefault(); if (name !== "Model") tabMenu(ev, name); },
+    }));
+  const src = layout();
+  box.append(el("button", {
+    className: "dup", textContent: "⧉ Duplicar layout", disabled: !src, onclick: duplicateLayout,
+    title: src ? `Cria uma cópia de "${src.name}" com folha, carimbo, viewports e plotagem (comando DL)` : "Abra a aba de um layout para duplicá-lo",
+  }));
+}
+
+// ------------------------------------------------------------ duplicar layout
+/** menu do botão direito na aba do layout */
+function tabMenu(ev, name) {
+  closeTabMenu();
+  const m = el("div", { id: "tabMenu" },
+    el("button", { textContent: `⧉ Duplicar "${name}"…`, onclick: () => { closeTabMenu(); if (S.space !== name) setSpace(name); duplicateLayout(); } }),
+    el("button", { textContent: "PDF deste layout", onclick: () => { closeTabMenu(); if (S.space !== name) setSpace(name); plotPdf(); } }));
+  document.body.append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(ev.clientX, innerWidth - r.width - 4) + "px"; m.style.top = Math.max(4, ev.clientY - r.height - 4) + "px";
+  setTimeout(() => addEventListener("mousedown", closeTabMenuOutside, true), 0);
+}
+function closeTabMenuOutside(ev) { if (!ev.target.closest("#tabMenu")) closeTabMenu(); }
+function closeTabMenu() { document.getElementById("tabMenu")?.remove(); removeEventListener("mousedown", closeTabMenuOutside, true); }
+// Layout novo é sempre cópia de um existente: mantém folha, carimbo e plotagem do padrão da empresa.
+// Fica pendente na tela até salvar (Ctrl+Z desfaz); o servidor confere tudo de novo antes de gravar.
+const LAYOUT_BAD = /[<>\\/":;?*|,=`]/;
+function layoutNameError(name) {
+  if (!name) return "Informe um nome.";
+  if (name.length > 255) return "Nome longo demais (máximo 255 caracteres).";
+  const bad = name.match(LAYOUT_BAD); if (bad) return `O nome não pode ter o caractere ${bad[0]}  (proibidos: < > / \\ " : ; ? * | , = \`).`;
+  if (name.toLowerCase() === "model" || S.layouts.some((l) => l.name.toLowerCase() === name.toLowerCase())) return `Já existe um layout chamado "${name}".`;
+  return "";
+}
+function nextLayoutName(src) {
+  const free = (c) => !layoutNameError(c), m = src.match(/^(.*?)(\d+)(\D*)$/);
+  if (m) for (let n = +m[2] + 1; ; n++) { const c = m[1] + String(n).padStart(m[2].length, "0") + m[3]; if (free(c)) return c; }
+  for (let i = 2; ; i++) if (free(`${src} (${i})`)) return `${src} (${i})`;
+}
+function duplicateLayout() {
+  if (!S.doc) return;
+  const src = layout();
+  if (!src) {
+    log(S.layouts.length ? "Abra a aba do layout que servirá de modelo e use Duplicar (DL)."
+      : "Este arquivo não tem layout para duplicar. Parta do template da empresa (ex.: CADX_TESTE_ARAXA.dxf).");
+    return;
+  }
+  if (S.sheets.length >= 50) { log("Limite de 50 layouts novos por gravação: salve antes de criar mais."); return; }
+  let name = nextLayoutName(src.name), err = "";
+  for (;;) {
+    const v = prompt(`${err}Duplicar "${src.name}" (folha, carimbo, viewports e plotagem).\nNome do novo layout:`, name);
+    if (v === null) { log("Duplicar layout: cancelado."); return; }
+    name = v.trim(); err = layoutNameError(name); if (!err) break; err += "\n\n";
+  }
+  endCmd();
+  const L = clone(src); L.name = name;
+  L.viewports.forEach((vp, i) => S.vpBase.set(vp, S.vpBase.get(src.viewports[i]))); // reenquadro já feito no original vai junto
+  const ch = change(); ch.sheet({ from: src.name, name }, L); commit(ch, `duplicar layout ${name}`);
+  setSpace(name);
+  log(`Layout ${name} criado como cópia de ${src.name}. Ele vai para o arquivo ao salvar; Ctrl+Z desfaz.`);
 }
 function setSpace(name) {
   const first = !S.views[name];
@@ -898,7 +979,8 @@ function updateBadge() {
   if (S.vp) {
     b.hidden = false; b.style.background = "";
     b.textContent = `Viewport ativo · escala 1:${fmtScale(S.vp.scale)}${S.vp.twist ? ` · giro ${S.vp.twist}°` : ""} · ` +
-      (S.vp.locked ? "travado: zoom e pan movem a folha (VT destrava)" : "destravado: zoom muda a escala, não é salvo (VT trava)");
+      (S.vp.locked ? "travado: zoom e pan movem a folha (VT destrava para reenquadrar)"
+        : vpSavable(S.vp) ? "destravado: zoom e pan reenquadram; grava ao salvar, já travado (VT trava)" : "destravado: viewport girado, o reenquadro não é salvo (VT trava)");
   }
   else if (layout()) { b.hidden = false; b.style.background = "#3a434dcc"; b.textContent = `Layout ${S.space} · papel (só ver e medir) · duplo clique num viewport para trabalhar no model`; }
   else b.hidden = true;
@@ -1140,7 +1222,7 @@ const ALIASES = {
   mirror: ["MI", "MIRROR", "ESPELHAR"], offset: ["O", "OFFSET"], trim: ["TR", "TRIM", "APARAR"], extend: ["EX", "EXTEND", "ESTENDER"],
   erase: ["E", "ERASE", "APAGAR", "DEL"], undo: ["U", "UNDO", "DESFAZER"], redo: ["REDO", "REFAZER"], fit: ["Z", "ZE", "ZOOM", "EXTENSAO"],
   bg: ["B", "FUNDO"], layers: ["LA", "LAYER"], newlayer: ["LN", "NOVOLAYER"], find: ["FIND", "LOCALIZAR"], ms: ["MS", "MSPACE"], ps: ["PS", "PSPACE"],
-  vpscale: ["EV", "VPSCALE"], vplock: ["VT", "VPTRAVA", "VPLOCK"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
+  duplayout: ["DL", "DUPLAYOUT", "DUPLICARLAYOUT", "LAYOUT"], vpscale: ["EV", "VPSCALE"], vplock: ["VT", "VPTRAVA", "VPLOCK"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
   png: ["PNG"], svg: ["SVG"], plot: ["PLOT", "PLOTAR", "PDF"], save: ["SAVE", "QSAVE", "SALVAR"], regen: ["RE", "REGEN"], all: ["TODOS", "ALL"],
 };
 const CMD = {};
@@ -1205,9 +1287,12 @@ function runCommand(c, args = []) {
     case "find": $("find").focus(); break;
     case "ms": { const L = layout(); if (L && L.viewports.length) setVp(vpAt(S.mouse.sx, S.mouse.sy) || L.viewports[0]); break; }
     case "ps": setVp(null); break;
+    case "duplayout": duplicateLayout(); break;
     case "vplock":
       if (!S.vp) { log("Ative um viewport (duplo clique) antes de VT."); break; }
-      S.vp.locked = !S.vp.locked; updateBadge(); log(S.vp.locked ? "Viewport travado (só nesta sessão)." : "Viewport destravado: zoom muda a escala (não é salvo)."); break;
+      S.vp.locked = !S.vp.locked; updateBadge(); updateDirty();
+      log(S.vp.locked ? "Viewport travado: zoom e pan voltam a mover a folha." : vpSavable(S.vp) ? "Viewport destravado: zoom e pan reenquadram (EV define a escala). Ao salvar, o novo enquadramento é gravado e o viewport fica travado."
+        : "Viewport destravado (girado: o reenquadro não é salvo)."); break;
     case "vpscale": {
       if (!S.vp) { log("Ative um viewport (duplo clique) antes de EV."); break; }
       if (S.vp.locked) { log("Viewport travado: VT destrava antes de mudar a escala."); break; }
@@ -1303,6 +1388,7 @@ window.addEventListener("mouseup", () => {
 function focusCmd() { if (document.activeElement !== $("cmd")) $("cmd").focus({ preventScroll: true }); }
 const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement !== $("cmd");
 window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeTabMenu();
   const k = ev.key, cmd = $("cmd"), empty = !cmd.value, low = k.toLowerCase();
   if (ev.ctrlKey && low === "f") { ev.preventDefault(); $("find").focus(); $("find").select(); return; }
   if (ev.ctrlKey && low === "s") { ev.preventDefault(); save(); return; }
@@ -1427,6 +1513,7 @@ function exportSvg() {
 }
 async function plotPdf() {
   if (!S.doc) return;
+  if (S.sheets.some((o) => o.name === S.space)) { alert(`O layout ${S.space} ainda não foi salvo. Salve antes de plotar.`); return; }
   if (dirtyCount() && !confirm("Há alterações não salvas. A plotagem usa o último estado salvo/aberto. Continuar?")) return;
   log(`Plotando ${S.space} em PDF…`);
   try { await api.plot(S.space); status(`PDF de ${S.space} gerado.`); } catch (e) { status("Erro: " + e.message); alert(e.message); }
@@ -1530,7 +1617,8 @@ async function startEngine() {
 // ------------------------------------------------------------ abrir / salvar
 function load(data, keepView) {
   const prevVp = S.vp && S.vp.handle, prevLayer = $("layer").value;
-  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = [];
+  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = [];
+  S.vpBase = new Map(S.layouts.flatMap((L) => L.viewports.map((vp) => [vp, JSON.stringify(vp.m)])));
   S.sel.clear(); S.newId = 1;
   S.baseline = new Map(S.model.filter((e) => e.editable).map((e) => [e.handle, snapshot(e)]));
   if (!keepView) {
@@ -1573,7 +1661,7 @@ async function save() {
     const j = await api.save({ ...ch, format: fmtSel });
     load({ ...j.drawing, session: S.doc.session, filename: S.doc.filename }, true);
     const st = j.stats;
-    status(`Salvo ${j.file} — ${st.update} editadas, ${st.add} novas, ${st.delete} apagadas, ${st.ops} operações${st.skipped.length ? `, ${st.skipped.length} ignoradas` : ""}.`);
+    status(`Salvo ${j.file} — ${st.update} editadas, ${st.add} novas, ${st.delete} apagadas, ${st.ops} operações${st.sheets ? `, ${st.sheets} layout(s) novo(s)` : ""}${st.views ? `, ${st.views} viewport(s) reenquadrado(s)` : ""}${st.skipped.length ? `, ${st.skipped.length} ignoradas` : ""}.`);
     if (st.skipped.length) log("Ignorados: " + st.skipped.join(", "));
   } catch (e) { status("Erro: " + e.message); alert(e.message); }
 }

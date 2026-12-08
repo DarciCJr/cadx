@@ -38,6 +38,10 @@ table.types td:first-child, table.types th:first-child { text-align: left; }
 #spaces { display: flex; gap: 2px; padding: 3px 8px 0; background: #22282e; }
 #spaces button { border-radius: 4px 4px 0 0; border-bottom: 0; padding: 3px 12px; font-size: 12px; background: #2b323a; color: #aab; }
 #spaces button.active { background: #3a434d; color: #fff; }
+#spaces button.fresh { font-style: italic; color: #f5c46b; }
+#spaces button.dup { margin-left: 8px; background: transparent; border-style: dashed; color: #9ab; }
+#spaces button.dup:hover:not(:disabled) { color: #fff; border-color: #9ab; }
+#spaces button.dup:disabled { opacity: .35; cursor: default; }
 #history { padding: 2px 10px; color: #9aa6b2; font-family: Consolas, monospace; white-space: pre; max-height: 3.9em; overflow: hidden; background: #1b2025; }
 #cmdline { display: flex; align-items: center; gap: 6px; padding: 2px 10px; background: #1b2025; border-top: 1px solid #333b44; font-family: Consolas, monospace; }
 #prompt { color: #ffd54f; white-space: nowrap; }
@@ -55,3 +59,7 @@ table.types td:first-child, table.types th:first-child { text-align: left; }
 #selInfo { color: #4fc3ff; }
 .vtx { display: grid; grid-template-columns: 22px 1fr 1fr 1fr; gap: 3px; align-items: center; font-size: 11px; }
 .vtx input { padding: 2px; }
+#tabMenu { position: fixed; z-index: 50; display: flex; flex-direction: column; min-width: 190px; padding: 4px;
+  background: #2b323a; border: 1px solid #4a5560; border-radius: 6px; box-shadow: 0 6px 18px #0008; }
+#tabMenu button { text-align: left; border: 0; background: transparent; color: #dde; padding: 6px 10px; border-radius: 4px; }
+#tabMenu button:hover { background: #3a6ea5; color: #fff; }

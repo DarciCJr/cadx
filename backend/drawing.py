@@ -535,8 +535,123 @@ def _in_msp(doc: Drawing, h) -> DXFGraphic | None:
     return e
 
 
+# ---------------------------------------------------------------- layouts novos (duplicar)
+
+LAYOUT_BAD = set('<>/\\":;?*|,=`')
+MAX_NEW_LAYOUTS = 50  # por gravação: trava contra clique repetido / pedido malformado
+_LAYOUT_SKIP = {"handle", "owner", "name", "block_record_handle", "taborder", "viewport_handle"}
+
+
+def check_layout_name(name, taken: Iterable[str]) -> str:
+    """Nome de layout aceito pelo AutoCAD e ainda não usado (sem diferenciar maiúsculas); devolve limpo."""
+    if not isinstance(name, str) or not name.strip():
+        raise ChangeError("nome do layout vazio")
+    name = name.strip()
+    if len(name) > 255:
+        raise ChangeError("nome do layout com mais de 255 caracteres")
+    bad = sorted(set(name) & LAYOUT_BAD)
+    if bad:
+        raise ChangeError(f"nome do layout com caractere proibido: {' '.join(bad)}")
+    if name.lower() == "model" or name.lower() in {t.lower() for t in taken}:
+        raise ChangeError(f"já existe um layout chamado {name!r}")
+    return name
+
+
+def _validate_sheets(doc: Drawing, sheets) -> None:
+    if not isinstance(sheets, list):
+        raise ChangeError("sheets: formato inválido")
+    if len(sheets) > MAX_NEW_LAYOUTS:
+        raise ChangeError(f"no máximo {MAX_NEW_LAYOUTS} layouts novos por gravação")
+    names = [n for n in doc.layouts.names() if n.lower() != "model"]
+    for i, op in enumerate(sheets):
+        if not isinstance(op, dict):
+            raise ChangeError(f"layout novo {i}: formato inválido")
+        src = op.get("from")
+        if not isinstance(src, str) or src.lower() == "model" or src not in names:
+            raise ChangeError(f"layout novo {i}: layout de origem inexistente ({src!r})")
+        names.append(check_layout_name(op.get("name"), names))
+
+
+def duplicate_layout(doc: Drawing, src: str, name: str) -> tuple[int, dict[str, str]]:
+    """Cópia do layout `src` (folha, plotagem, carimbo, viewports) com o nome `name`, no fim das abas.
+
+    Devolve (entidades do papel que não puderam ser copiadas — 0 no template Araxá, handle original → handle da cópia).
+    """
+    from ezdxf.entities import factory
+    from ezdxf.lldxf.tags import Tags
+
+    s = doc.layouts.get(src)
+    new = doc.layouts.new(name)
+    dst = new.dxf_layout.dxf
+    for k, v in s.dxf_layout.dxf.all_existing_dxf_attribs().items():
+        if k not in _LAYOUT_SKIP:
+            dst.set(k, v)  # page setup: impressora, folha, janela, escala, estilo de plotagem
+    failed, hmap = 0, {}
+    for e in s:
+        try:
+            if e.dxftype() == "OLE2FRAME":  # logos colados (o ezdxf não copia: refaz com os mesmos dados)
+                a = {k: v for k, v in e.dxf.all_existing_dxf_attribs().items() if k not in ("handle", "owner")}
+                c = factory.new("OLE2FRAME", dxfattribs=a)
+                c.acdb_ole2frame = Tags(e.acdb_ole2frame or [])
+            else:
+                c = e.copy()
+            new.add_entity(c)
+            hmap[e.dxf.handle] = c.dxf.handle
+        except Exception:
+            failed += 1
+    return failed, hmap
+
+
+def _vp_in(doc: Drawing, layout_name: str, h: str):
+    try:
+        L = doc.layouts.get(layout_name)
+    except Exception:
+        return None
+    if L.is_modelspace:
+        return None
+    return next((v for v in L.viewports() if v.dxf.handle == h), None)
+
+
+def _validate_views(doc: Drawing, views, sheets) -> None:
+    """Reenquadramento de viewport (centro no model + altura da vista). Layout novo: handle do original."""
+    if not isinstance(views, list):
+        raise ChangeError("views: formato inválido")
+    origin = {op["name"].strip().lower(): op["from"] for op in sheets}
+    for i, v in enumerate(views):
+        what = f"viewport {i}"
+        if not isinstance(v, dict) or not isinstance(v.get("layout"), str) or not isinstance(v.get("h"), str):
+            raise ChangeError(f"{what}: formato inválido")
+        lay = v["layout"]
+        while lay.strip().lower() in origin:  # layout criado nesta gravação: o viewport é do original
+            lay = origin[lay.strip().lower()]
+        vp = _vp_in(doc, lay, v["h"])
+        if vp is None:
+            raise ChangeError(f"{what}: viewport {v['h']!r} não está no layout {v['layout']!r}")
+        if abs(vp.dxf.get("view_twist_angle", 0.0)) > 1e-9 or not vp.is_top_view:
+            raise ChangeError(f"{what}: viewport girado ou em 3D: o enquadramento não é gravado pelo CADX")
+        c, hgt = v.get("center"), v.get("height")
+        if not (isinstance(c, list) and len(c) == 2 and all(_finite(x) for x in c)):
+            raise ChangeError(f"{what}: centro inválido")
+        if not (_finite(hgt) and 1e-9 < hgt < 1e12):
+            raise ChangeError(f"{what}: altura da vista inválida")
+
+
+def _finite(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def set_viewport_view(vp, center, height) -> None:
+    """Centro (WCS, vista de topo) e altura da vista; o viewport fica travado, como no template."""
+    t = vp.dxf.get("view_target_point", Vec3())
+    vp.dxf.view_center_point = Vec3(float(center[0]) - t.x, float(center[1]) - t.y, 0)
+    vp.dxf.view_height = float(height)
+    vp.dxf.flags = vp.dxf.get("flags", 0) | 0x4000
+
+
 def validate(doc: Drawing, changes: dict) -> None:
     """Confere o pedido inteiro antes de aplicar qualquer coisa; levanta ChangeError."""
+    _validate_sheets(doc, changes.get("sheets") or [])
+    _validate_views(doc, changes.get("views") or [], changes.get("sheets") or [])
     layer_names = {l.dxf.name for l in doc.layers}
     for i, ly in enumerate(changes.get("layers") or []):
         name = ly.get("name") if isinstance(ly, dict) else None
@@ -702,13 +817,36 @@ def _add(doc: Drawing, d: dict):
 
 
 def apply_changes(doc: Drawing, changes: dict) -> dict:
-    """changes = {"layers": [...], "update": [...], "delete": [handle], "add": [...], "ops": [...]}.
+    """changes = {"sheets": [{"from", "name"}], "layers": [...], "update": [...], "delete": [handle],
+    "add": [...], "ops": [...], "views": [{"layout", "h", "center", "height"}]}.
+    sheets = layouts novos, sempre cópia de um existente (mantém o padrão); views = reenquadrar viewport.
 
     Valida tudo antes; ChangeError = nada aplicado.
     """
     validate(doc, changes)
     msp = doc.modelspace()
-    stats = {"update": 0, "delete": 0, "add": 0, "ops": 0, "layers": 0, "skipped": []}
+    stats = {"update": 0, "delete": 0, "add": 0, "ops": 0, "layers": 0, "sheets": 0, "skipped": []}
+    stats["views"] = 0
+    hmaps: dict[str, tuple[str, dict]] = {}  # layout novo -> (origem, handles originais -> da cópia)
+    for op in changes.get("sheets") or []:
+        name = op["name"].strip()
+        bad, hmap = duplicate_layout(doc, op["from"], name)
+        hmaps[name.lower()] = (op["from"], hmap)
+        stats["sheets"] += 1
+        if bad:
+            stats["skipped"].append(f"layout {name}: {bad} objeto(s) do papel não copiado(s)")
+    for v in changes.get("views") or []:
+        lay, h, chain = v["layout"].strip(), v["h"], []
+        while lay.lower() in hmaps:  # cópia de cópia: segue a corrente de handles
+            chain.append(hmaps[lay.lower()][1]); lay = hmaps[lay.lower()][0]
+        for hm in reversed(chain):
+            h = hm.get(h, h)
+        vp = _vp_in(doc, v["layout"].strip(), h)
+        if vp is None:
+            stats["skipped"].append(f"viewport {v['h']} em {v['layout']}")
+            continue
+        set_viewport_view(vp, v["center"], v["height"])
+        stats["views"] += 1
     for ly in changes.get("layers") or []:
         if ly["name"] not in doc.layers:
             doc.layers.add(ly["name"], color=ly.get("color", 7))

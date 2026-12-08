@@ -61,7 +61,7 @@ selecionado move a seleção. Pan: botão do meio ou `Alt`+arrastar.
 | Auxílios | `F3` OSNAP (extremidade, meio, centro, quadrante, interseção, inserção) · `F8` ORTO (`Shift` inverte) · `F7` grade · `LWT` espessuras de linha |
 | Ver | roda · `+`/`−` · setas · `Z` ⏎ ou duplo clique no botão do meio = extensão · *Fundo* `B` · Localizar `Ctrl+F` · Medir `DI` |
 | Layers | aba *Layers*: liga/desliga; clique no nome = layer atual; *Novo* ou `LN` cria layer (nome + cor ACI); painel *Propriedades* troca o layer da seleção |
-| Layouts | abas *Model / Layout…*; duplo clique num viewport = MSPACE (edita o model por ali); `PS` volta; viewport **travado** (como no template Araxá): zoom e pan movem a folha e a escala fica; `VT` trava/destrava (só na sessão); `EV` escala 1:N (destravado) |
+| Layouts | abas *Model / Layout…*; duplo clique num viewport = MSPACE (edita o model por ali); `PS` volta; viewport **travado** (como no template Araxá): zoom e pan movem a folha e a escala fica; `VT` destrava para reenquadrar (zoom/pan) e `EV` define a escala 1:N; ao salvar o enquadramento é gravado e o viewport volta travado. *⧉ Duplicar layout* ou `DL` (com a aba do layout aberta) cria uma folha nova copiando a atual |
 | Saída | *Salvar* `Ctrl+S` (DWG/DXF) · *PDF* `PLOT` (espaço atual, escala do layout) · *CSV* (atributos, blocos, textos, layers) · *PNG* · *SVG* |
 
 O DWG é gravado na **mesma versão** do arquivo de origem.
@@ -69,6 +69,13 @@ O DWG é gravado na **mesma versão** do arquivo de origem.
 **Como trabalhar (recomendado):** desenhar e editar no **Model**; os layouts são as folhas de entrega (carimbo,
 viewport travado na escala, plotagem). Ajuste no desenho pelo layout: duplo clique no viewport e edite (o que é feito
 ali vai para o model). O carimbo é um bloco dinâmico com vários formatos (A0–A4); só o estado visível aparece.
+
+**Folha nova:** abra a aba de uma folha do padrão (ex.: FL-01) → *⧉ Duplicar layout* (`DL`) → confirme o nome sugerido
+(FL-03, o próximo livre) → duplo clique no viewport → `VT` → `EV 100` (escala) e pan até a região → *Salvar*.
+Proteções: layout novo é sempre cópia de um existente (folha, carimbo, viewports e plotagem do padrão, nunca em branco);
+nome repetido ou com caractere proibido (`< > / \ " : ; ? * | , = `` ` ``) é recusado na hora; a folha nova fica marcada
+com `*` até salvar e `Ctrl+Z` a desfaz; layouts existentes não são apagados nem renomeados pelo CADX; o servidor confere
+o pedido inteiro antes de gravar (tudo ou nada) e grava sempre uma cópia `_AAAAMMDD_HHMM`.
 
 Documento de teste: `CADX_TESTE_ARAXA.dwg/.dxf` na pasta de documentos do OneDrive (gerado por
 `python tools/gerar_documento_teste.py <dwg no template> <pasta>`).
@@ -125,9 +132,11 @@ Só `backend/dwg_io.py` muda.
 ## Limitações conhecidas
 
 - Propriedades editáveis só em LINE, TEXT, MTEXT, CIRCLE, ARC, LWPOLYLINE; os demais objetos aceitam só
-  transformação, cópia, apagar e trocar layer. O papel (layout) é só leitura (ver, medir, plotar).
+  transformação, cópia, apagar e trocar layer. No papel (layout) não se desenha: dá para ver, medir, plotar,
+  duplicar o layout e reenquadrar viewport.
 - Aparar/Estender só em LINE; Offset em linha, círculo, arco e polilinha sem arcos.
-- Zoom/escala de viewport feito na tela não é gravado no arquivo (viewport destravado com `VT`).
+- Reenquadrar viewport não entra no `Ctrl+Z` (para voltar, `EV` com a escala anterior, ou feche sem salvar) e não vale
+  para viewport girado ou em 3D. Na cópia do layout, campos (FIELD) dos atributos viram texto fixo.
 - MTEXT quebra as linhas pela largura do quadro medindo em Arial: a quebra pode cair numa palavra diferente da do AutoCAD.
 - PDF e CSV usam o último estado **salvo** (ou aberto): salve antes para incluir as edições.
 - Texto exibido em Arial (sem fontes SHX); MTEXT exibido sem formatação interna, mas a formatação é
