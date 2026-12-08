@@ -9,7 +9,7 @@ e gera de novo. Potências por trecho, totais, MWh e contagens são CALCULADOS a
 Folhas (o modelo dá a capa e a folha-tipo com carimbo; cada folha é uma cópia da folha-tipo):
   01 capa
   02 diagrama geral  — uma coluna por circuito, de cima para baixo como a energia caminha: SE → linha aérea →
-                       SU1 → SU3; potência acumulada em cada trecho; BESS agrupados; números da usina em destaque
+                       SU1 → SU3; potência acumulada em cada trecho; BESS agrupados; quantidades gerais e legenda na lateral
   03 SU típica       — faixas de tensão (MT 34,5 kV · BT 0,69 kV · CC) com o equipamento de cada uma; a conversão
                        CA/CC (PCS) fica sobre a divisa das faixas; ficha técnica e variantes de SU ao lado
   04 circuitos       — trecho-tipo A…E e a tabela de cabos de todos os circuitos, com barras de comprimento
@@ -290,25 +290,29 @@ def folha_geral(pn: Pena, u: Usina) -> None:
     ini = u.n_su - u.n_fut
     su = d["su"]
     tiles = [
-        (f"{br(len(u.circ) * d['se']['injecao_por_circuito_mw'], 0)} MW", "POTÊNCIA NA SE",
+        (f"{br(len(u.circ) * d['se']['injecao_por_circuito_mw'], 0)} MW", "Potência na SE",
          f"{len(u.circ)} circuitos × {br(d['se']['injecao_por_circuito_mw'])} MW"),
-        (f"{br(ini * u.mwh_su, 0)} MWh", "CAPACIDADE INSTALADA INICIAL", f"final {br(u.n_su * u.mwh_su, 0)} MWh"),
-        (f"{u.n_su} SU", "SUBESTAÇÕES UNITÁRIAS", f"{ini} iniciais + {u.n_fut} futuras"),
-        (f"{u.n_su * su['containers']}", "CONTAINERS DE BATERIAS", f"{ini * su['containers']} iniciais · {su['container']['modelo']}"),
-        (f"{u.n_su * su['containers'] * su['container']['pcs']}", "CONVERSORES (PCS)",
+        (f"{br(ini * u.mwh_su, 0)} MWh", "Capacidade instalada inicial", f"final {br(u.n_su * u.mwh_su, 0)} MWh"),
+        (f"{u.n_su} SU", "Subestações unitárias", f"{ini} iniciais + {u.n_fut} futuras"),
+        (f"{u.n_su * su['containers']}", "Containers de baterias", f"{ini * su['containers']} iniciais · {su['container']['modelo']}"),
+        (f"{u.n_su * su['containers'] * su['container']['pcs']}", "Conversores (PCS)",
          f"{ini * su['containers'] * su['container']['pcs']} iniciais · {su['pcs']['modelo']}"),
-        (f"{br(u.n_su * u.p_tr, 1)} MW", "POTÊNCIA EM TRANSFORMADORES", f"{u.n_su} × {br(u.p_tr, 2)} MW"),
+        (f"{br(u.n_su * u.p_tr, 1)} MW", "Potência em transformadores", f"{u.n_su} × {br(u.p_tr, 2)} MW"),
     ]
-    tw = (X1 - X0 - 5 * 4) / 6
-    for i, (big, cap, sub) in enumerate(tiles):
-        x0 = X0 + i * (tw + 4)
-        pn.rect(x0, 24, x0 + tw, 72, "ARX-UNI-TABELA")
-        pn.solid(x0, 64, x0 + tw, 72, 9)
-        pn.tx(cap, x0 + tw / 2, 68, 2.0, TA.MIDDLE_CENTER, bold=True)
-        pn.tx(big, x0 + tw / 2, 47, 8.0, TA.MIDDLE_CENTER, "ARX-UNI-TAG", True)
-        pn.tx(sub, x0 + tw / 2, 30, 2.0, TA.MIDDLE_CENTER)
+    # coluna lateral discreta: quantidades gerais em cima, legenda embaixo
+    x, xr = X1 + 8, W - 2
+    y = H - 4
+    pn.tx("QUANTIDADES GERAIS", x, y - 3, 2.6, layer="ARX-UNI-TAG", bold=True)
+    y -= 7
+    pn.ln([(x, y), (xr, y)], "ARX-UNI-TABELA")
+    for big, cap, sub in tiles:
+        pn.tx(cap, x, y - 3, 1.7)
+        pn.tx(big, xr, y - 3.2, 2.8, TA.MIDDLE_RIGHT, "ARX-UNI-TAG", True)
+        pn.tx(sub, x, y - 7.2, 1.5)
+        y -= 10
+        pn.ln([(x, y), (xr, y)], "ARX-UNI-TABELA")
 
-    legenda(pn, X1 + 8, H - 4, u)
+    legenda(pn, x, y - 6, u)
 
 
 def legenda(pn: Pena, x: float, y: float, u: Usina) -> None:
