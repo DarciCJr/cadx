@@ -61,10 +61,17 @@ selecionado move a seleção. Pan: botão do meio ou `Alt`+arrastar.
 | Auxílios | `F3` OSNAP (extremidade, meio, centro, quadrante, interseção, inserção) · `F8` ORTO (`Shift` inverte) · `F7` grade · `LWT` espessuras de linha |
 | Ver | roda · `+`/`−` · setas · `Z` ⏎ ou duplo clique no botão do meio = extensão · *Fundo* `B` · Localizar `Ctrl+F` · Medir `DI` |
 | Layers | aba *Layers*: liga/desliga; clique no nome = layer atual; *Novo* ou `LN` cria layer (nome + cor ACI); painel *Propriedades* troca o layer da seleção |
-| Layouts | abas *Model / Layout…*; duplo clique num viewport = MSPACE (edita o model por ali); `PS` volta; `EV` escala 1:N |
+| Layouts | abas *Model / Layout…*; duplo clique num viewport = MSPACE (edita o model por ali); `PS` volta; viewport **travado** (como no template Araxá): zoom e pan movem a folha e a escala fica; `VT` trava/destrava (só na sessão); `EV` escala 1:N (destravado) |
 | Saída | *Salvar* `Ctrl+S` (DWG/DXF) · *PDF* `PLOT` (espaço atual, escala do layout) · *CSV* (atributos, blocos, textos, layers) · *PNG* · *SVG* |
 
 O DWG é gravado na **mesma versão** do arquivo de origem.
+
+**Como trabalhar (recomendado):** desenhar e editar no **Model**; os layouts são as folhas de entrega (carimbo,
+viewport travado na escala, plotagem). Ajuste no desenho pelo layout: duplo clique no viewport e edite (o que é feito
+ali vai para o model). O carimbo é um bloco dinâmico com vários formatos (A0–A4); só o estado visível aparece.
+
+Documento de teste: `CADX_TESTE_ARAXA.dwg/.dxf` na pasta de documentos do OneDrive (gerado por
+`python tools/gerar_documento_teste.py <dwg no template> <pasta>`).
 
 O que é desenhado: linhas, polilinhas (com bulge), arcos, círculos, elipses, splines, pontos, sólidos, hachuras
 (linhas reais do padrão; densa demais vira preenchimento translúcido), textos com alinhamento, blocos aninhados com
@@ -83,6 +90,8 @@ backend/    app.py      API FastAPI (/api/open, /api/save, /api/download, /api/p
             dwg_io.py   única camada que conhece DWG (conversor ODA)
 tests/      test_api.py, test_validacao.py, test_webcore.py  ponta a ponta + um teste por achado da validação
 tools/      validar_lote.py  bateria em lote: abre, salva sem editar e compara estrutura (CSV)
+            gerar_documento_teste.py  documento de teste no template Araxá (carimbo, A1, 2 folhas) a partir de um DWG real,
+                             sem dado do projeto de origem
             build_web.py     monta a versão web estática (dist/)
 ```
 
@@ -118,7 +127,8 @@ Só `backend/dwg_io.py` muda.
 - Propriedades editáveis só em LINE, TEXT, MTEXT, CIRCLE, ARC, LWPOLYLINE; os demais objetos aceitam só
   transformação, cópia, apagar e trocar layer. O papel (layout) é só leitura (ver, medir, plotar).
 - Aparar/Estender só em LINE; Offset em linha, círculo, arco e polilinha sem arcos.
-- Zoom/escala de viewport feito na tela não é gravado no arquivo.
+- Zoom/escala de viewport feito na tela não é gravado no arquivo (viewport destravado com `VT`).
+- MTEXT quebra as linhas pela largura do quadro medindo em Arial: a quebra pode cair numa palavra diferente da do AutoCAD.
 - PDF e CSV usam o último estado **salvo** (ou aberto): salve antes para incluir as edições.
 - Texto exibido em Arial (sem fontes SHX); MTEXT exibido sem formatação interna, mas a formatação é
   preservada ao mover; editar o conteúdo pelo painel a substitui por texto simples.

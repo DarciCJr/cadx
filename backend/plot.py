@@ -24,19 +24,33 @@ def _render(doc: Drawing, name: str, mono: bool, backend):
     Frontend(RenderContext(doc), backend, config=cfg).draw_layout(target, finalize=True)
     if is_model:
         page = dlayout.Page(420, 297, dlayout.Units.mm, margins=dlayout.Margins.all(10))
-        settings = dlayout.Settings(fit_page=True)
-    else:
-        page = dlayout.Page.from_dxf_layout(target)
-        settings = dlayout.Settings(fit_page=False, scale=1)
-    return page, settings
+        return page, dlayout.Settings(fit_page=True), None
+    page = dlayout.Page.from_dxf_layout(target)
+    settings = dlayout.Settings(fit_page=False, scale=1)
+    # a folha no papel (inclui o caso "plotar janela" do template Araxá): sem ela o desenho sai deslocado
+    box = _sheet_box(target)
+    if box:
+        page = dlayout.Page(box.size.x, box.size.y, dlayout.Units.mm, margins=dlayout.Margins.all(0))
+    return page, settings, box
+
+
+def _sheet_box(target):
+    from ezdxf.math import BoundingBox2d
+    from .drawing import _sheet
+
+    try:
+        b = _sheet(target)
+    except Exception:
+        return None
+    return BoundingBox2d([(b[0], b[1]), (b[2], b[3])]) if b else None
 
 
 def pdf_bytes(doc: Drawing, name: str = "Model", mono: bool = True) -> bytes:
     from ezdxf.addons.drawing import pymupdf  # só na versão local
 
     backend = pymupdf.PyMuPdfBackend()
-    page, settings = _render(doc, name, mono, backend)
-    return backend.get_pdf_bytes(page, settings=settings)
+    page, settings, box = _render(doc, name, mono, backend)
+    return backend.get_pdf_bytes(page, settings=settings, render_box=box)
 
 
 def svg_page(doc: Drawing, name: str = "Model", mono: bool = True) -> tuple[str, float, float]:
@@ -44,6 +58,6 @@ def svg_page(doc: Drawing, name: str = "Model", mono: bool = True) -> tuple[str,
     from ezdxf.addons.drawing import svg
 
     backend = svg.SVGBackend()
-    page, settings = _render(doc, name, mono, backend)
+    page, settings, box = _render(doc, name, mono, backend)
     k = 25.4 if page.units == dlayout.Units.inch else 1.0
-    return backend.get_string(page, settings=settings), page.width * k, page.height * k
+    return backend.get_string(page, settings=settings, render_box=box), page.width * k, page.height * k

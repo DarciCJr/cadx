@@ -8,7 +8,10 @@
 
 const $ = (id) => document.getElementById(id);
 const cv = $("cv"), screenCtx = cv.getContext("2d");
-const sceneCv = document.createElement("canvas"), sceneCtx = sceneCv.getContext("2d");
+// a cena é desenhada na CPU: desenho grande no GPU fazia o navegador perder o contexto (tela em branco no layout)
+const sceneCv = document.createElement("canvas"), sceneCtx = sceneCv.getContext("2d", { willReadFrequently: true });
+// se mesmo assim o contexto cair (GPU reiniciada, aba em segundo plano), redesenha quando ele voltar
+for (const c of [cv, sceneCv]) c.addEventListener("contextrestored", () => draw());
 let g = screenCtx;
 const meas = document.createElement("canvas").getContext("2d");
 meas.font = "100px Arial";
@@ -143,8 +146,12 @@ const visibleEnt = (e) => S.layerOn.has(e.layer) && !e.hidden;
 // ------------------------------------------------------------ texto (layout em unidades de altura)
 const TEXT_PITCH = 5 / 3;
 function textLayout(e) {
-  if (e._tl && e._tlKey === e.text) return e._tl;
-  const lines = e.type === "MTEXT" ? String(e.text).split("\n") : [String(e.text)], wf = e.wf || 1;
+  const key = e.text + "|" + (e.mw || 0) + "|" + e.height;
+  if (e._tl && e._tlKey === key) return e._tl;
+  let lines = e.type === "MTEXT" ? String(e.text).split("\n") : [String(e.text)];
+  const wf = e.wf || 1;
+  // MTEXT com largura de quadro: quebra as linhas como o CAD (senão notas longas saem da folha)
+  if (e.type === "MTEXT" && e.mw > 0 && e.height > 0) lines = wrapLines(lines, e.mw / e.height / wf);
   const ws = lines.map((l) => meas.measureText(l).width / 100 * wf);
   let items, y0, y1;
   if (e.type === "MTEXT") {
@@ -159,8 +166,21 @@ function textLayout(e) {
     y0 = base - 0.25; y1 = base + 1;
   }
   const x0 = Math.min(...items.map((it) => it.x)), x1 = Math.max(...items.map((it, i) => it.x + ws[i]));
-  e._tl = { items, box: [x0, y0, x1, y1] }; e._tlKey = e.text;
+  e._tl = { items, box: [x0, y0, x1, y1] }; e._tlKey = key;
   return e._tl;
+}
+/** quebra cada parágrafo em palavras para caber na largura `maxW` (em alturas de texto) */
+function wrapLines(paras, maxW) {
+  const out = [], w = (t) => meas.measureText(t).width / 100;
+  for (const p of paras) {
+    if (w(p) <= maxW) { out.push(p); continue; }
+    let cur = "";
+    for (const word of p.split(/(?<= )/)) {
+      if (cur && w(cur + word.trimEnd()) > maxW) { out.push(cur.trimEnd()); cur = word; } else cur += word;
+    }
+    out.push(cur.trimEnd());
+  }
+  return out;
 }
 function textCorners(e) {
   const [x0, y0, x1, y1] = textLayout(e).box, h = e.height, a = (e.rotation || 0) * D2R;
@@ -217,7 +237,7 @@ function fitRect(b, v, w, h, margin = 0.92) {
 function fit() {
   if (!S.doc) return;
   const [w, h] = cssSize();
-  if (S.vp) {
+  if (S.vp && !S.vp.locked) {
     const b = boundsOf(S.model, visibleEnt); if (!b) return;
     const m = S.vp.m, k = scaleOf(m), Rm = [m[0] / k, m[1] / k, m[2] / k, m[3] / k];
     const nk = 0.95 * Math.min(S.vp.width / Math.max(b[2] - b[0], 1e-9), S.vp.height / Math.max(b[3] - b[1], 1e-9));
@@ -228,20 +248,21 @@ function fit() {
   const L = layout();
   let b = null;
   const add = (q) => { if (q) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : q.slice(); };
-  if (L) { add(L.sheet); L.viewports.forEach((vp) => add(vpRect(vp))); add(boundsOf(L.entities, visibleEnt)); }
+  // layout: enquadra a folha (o que está fora dela, como blocos esquecidos longe, não conta)
+  if (L) { add(L.sheet); if (!L.sheet) { L.viewports.forEach((vp) => add(vpRect(vp))); add(boundsOf(L.entities, visibleEnt)); } }
   else add(boundsOf(S.model, visibleEnt));
   fitRect(b || [0, 0, 100, 100], view(), w, h);
   draw();
 }
 function viewChanged() {
-  if (S.vp || S.model.length < BIG) { draw(); return; }
+  if ((S.vp && !S.vp.locked) || S.model.length < BIG) { draw(); return; }
   S.interacting = true; clearTimeout(S.idleT);
   S.idleT = setTimeout(() => { S.interacting = false; draw(); }, 160);
   overlay();
 }
 function zoomAt(sx, sy, k) {
   const v = view();
-  if (S.vp) {
+  if (S.vp && !S.vp.locked) { // viewport destravado: o zoom muda a escala do viewport (como no CAD)
     const P = ap(inv(viewM(v)), [sx, sy]), m = S.vp.m;
     S.vp.m = [m[0] * k, m[1] * k, m[2] * k, m[3] * k, P[0] + k * (m[4] - P[0]), P[1] + k * (m[5] - P[1])];
     S.vp.scale *= k; updateBadge();
@@ -253,7 +274,7 @@ function zoomAt(sx, sy, k) {
 }
 function panBy(dsx, dsy) {
   const v = view();
-  if (S.vp) { S.vp.m = S.vp.m.slice(); S.vp.m[4] += dsx / v.s; S.vp.m[5] -= dsy / v.s; }
+  if (S.vp && !S.vp.locked) { S.vp.m = S.vp.m.slice(); S.vp.m[4] += dsx / v.s; S.vp.m[5] -= dsy / v.s; }
   else { v.ox -= dsx / v.s; v.oy += dsy / v.s; }
   viewChanged();
 }
@@ -386,7 +407,7 @@ function render() {
   // cena (em cache) — durante pan/zoom de desenho grande, deslocada/escalada até redesenhar
   g = screenCtx; g.setTransform(1, 0, 0, 1, 0, 0);
   const sv = S.sceneView;
-  if (sv && S.interacting && sv.space === S.space && !S.vp) {
+  if (sv && S.interacting && sv.space === S.space && !(S.vp && !S.vp.locked)) {
     const A = mul(viewM(view()), inv(viewM(sv)));
     g.fillStyle = layout() ? BG[S.bg].page : BG[S.bg].bg; g.fillRect(0, 0, cv.width, cv.height);
     g.setTransform(A[0], A[1], A[2], A[3], A[4] * d, A[5] * d); g.drawImage(sceneCv, 0, 0);
@@ -874,7 +895,11 @@ function setVp(vp) {
 function fmtScale(s) { return String(+(1 / s).toPrecision(4)); }
 function updateBadge() {
   const b = $("vpBadge");
-  if (S.vp) { b.hidden = false; b.style.background = ""; b.textContent = `Viewport ativo · escala 1:${fmtScale(S.vp.scale)}${S.vp.twist ? ` · giro ${S.vp.twist}°` : ""} · zoom do viewport não é salvo`; }
+  if (S.vp) {
+    b.hidden = false; b.style.background = "";
+    b.textContent = `Viewport ativo · escala 1:${fmtScale(S.vp.scale)}${S.vp.twist ? ` · giro ${S.vp.twist}°` : ""} · ` +
+      (S.vp.locked ? "travado: zoom e pan movem a folha (VT destrava)" : "destravado: zoom muda a escala, não é salvo (VT trava)");
+  }
   else if (layout()) { b.hidden = false; b.style.background = "#3a434dcc"; b.textContent = `Layout ${S.space} · papel (só ver e medir) · duplo clique num viewport para trabalhar no model`; }
   else b.hidden = true;
 }
@@ -1115,7 +1140,7 @@ const ALIASES = {
   mirror: ["MI", "MIRROR", "ESPELHAR"], offset: ["O", "OFFSET"], trim: ["TR", "TRIM", "APARAR"], extend: ["EX", "EXTEND", "ESTENDER"],
   erase: ["E", "ERASE", "APAGAR", "DEL"], undo: ["U", "UNDO", "DESFAZER"], redo: ["REDO", "REFAZER"], fit: ["Z", "ZE", "ZOOM", "EXTENSAO"],
   bg: ["B", "FUNDO"], layers: ["LA", "LAYER"], newlayer: ["LN", "NOVOLAYER"], find: ["FIND", "LOCALIZAR"], ms: ["MS", "MSPACE"], ps: ["PS", "PSPACE"],
-  vpscale: ["EV", "VPSCALE"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
+  vpscale: ["EV", "VPSCALE"], vplock: ["VT", "VPTRAVA", "VPLOCK"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
   png: ["PNG"], svg: ["SVG"], plot: ["PLOT", "PLOTAR", "PDF"], save: ["SAVE", "QSAVE", "SALVAR"], regen: ["RE", "REGEN"], all: ["TODOS", "ALL"],
 };
 const CMD = {};
@@ -1180,8 +1205,12 @@ function runCommand(c, args = []) {
     case "find": $("find").focus(); break;
     case "ms": { const L = layout(); if (L && L.viewports.length) setVp(vpAt(S.mouse.sx, S.mouse.sy) || L.viewports[0]); break; }
     case "ps": setVp(null); break;
+    case "vplock":
+      if (!S.vp) { log("Ative um viewport (duplo clique) antes de VT."); break; }
+      S.vp.locked = !S.vp.locked; updateBadge(); log(S.vp.locked ? "Viewport travado (só nesta sessão)." : "Viewport destravado: zoom muda a escala (não é salvo)."); break;
     case "vpscale": {
       if (!S.vp) { log("Ative um viewport (duplo clique) antes de EV."); break; }
+      if (S.vp.locked) { log("Viewport travado: VT destrava antes de mudar a escala."); break; }
       const apply = (txt) => { const n = parseFloat(String(txt).replace(/^1:/, "")); if (!(n > 0) || !S.vp) { log("Escala inválida."); return; } zoomAt(...ap(viewM(view()), S.vp.center), (1 / n) / S.vp.scale); log(`Viewport em 1:${n}`); };
       if (args[0]) apply(args[0]); else { S.ask = apply; $("prompt").textContent = `EV Escala do viewport 1:N <${fmtScale(S.vp.scale)}>:`; }
       break;

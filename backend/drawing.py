@@ -169,6 +169,8 @@ def _text_dict(e, base: dict) -> dict:
         ins = e.dxf.insert
         mx, my = ex.z < 0, False
         base["attach"] = e.dxf.get("attachment_point", 1)
+        if e.dxf.get("width", 0) > 0:  # largura do quadro: a tela quebra as linhas como o CAD
+            base["mw"] = e.dxf.width
     if mx:
         base["mx"] = True
     if my:
@@ -264,6 +266,8 @@ def _one(e, ctx: _Ctx, out: list, editable: bool, parent: dict | None, depth: in
         if t not in SILENT:
             ctx.not_drawn[t] += 1
         return
+    if e.dxf.get("invisible", 0):  # oculto (ex.: estado de visibilidade de bloco dinâmico): o CAD não mostra
+        return
     layer = e.dxf.get("layer", "0")
     if parent and layer == "0":  # entidade de bloco no layer 0 herda o layer do INSERT
         layer = parent["layer"]
@@ -341,6 +345,14 @@ def _sheet(layout) -> list[float] | None:
             w, h = h, w
         if w <= 0 or h <= 0:
             raise ValueError
+        if d.get("plot_type", 0) == 4:  # plota por janela: a folha é a janela (caso do template Araxá)
+            x1, y1 = d.get("plot_window_x1", 0), d.get("plot_window_y1", 0)
+            x2, y2 = d.get("plot_window_x2", 0), d.get("plot_window_y2", 0)
+            if x2 - x1 > 1e-6 and y2 - y1 > 1e-6:
+                cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+                if abs((x2 - x1) - w) < 0.02 * w and abs((y2 - y1) - h) < 0.02 * h:
+                    return [x1, y1, x2, y2]
+                return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]
         sx = d.get("left_margin", 0) / f + d.get("plot_origin_x_offset", 0) / f
         sy = d.get("bottom_margin", 0) / f + d.get("plot_origin_y_offset", 0) / f
         return [-sx, -sy, w - sx, h - sy]
@@ -367,6 +379,7 @@ def _viewport(vp) -> dict | None:
         "frozen": list(vp.frozen_layers),
         "layer": d.get("layer", "0"),
         "top_view": vp.is_top_view,
+        "locked": bool(d.get("flags", 0) & 0x4000),  # "display locked": zoom/pan não mexem na escala
     }
 
 
