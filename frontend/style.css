@@ -74,3 +74,6 @@ table.types td:first-child, table.types th:first-child { text-align: left; }
 #stampBody .logoPrev { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 11px; }
 #stampBody .logoPrev img { max-width: 110px; max-height: 40px; background: #fff; padding: 2px; border-radius: 3px; }
 #stampBody .hint { font-size: 11px; margin: 6px 0 0; }
+#tabMenu button.danger { color: #ff8a80; }
+#tabMenu button.danger:hover:not(:disabled) { background: #b3261e; color: #fff; }
+#tabMenu button:disabled { opacity: .4; cursor: default; background: transparent; }

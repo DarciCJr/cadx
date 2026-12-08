@@ -61,9 +61,9 @@ selecionado move a seleção. Pan: botão do meio ou `Alt`+arrastar.
 | Auxílios | `F3` OSNAP (extremidade, meio, centro, quadrante, interseção, inserção) · `F8` ORTO (`Shift` inverte) · `F7` grade · `LWT` espessuras de linha |
 | Ver | roda · `+`/`−` · setas · `Z` ⏎ ou duplo clique no botão do meio = extensão · *Fundo* `B` · Localizar `Ctrl+F` · Medir `DI` |
 | Layers | aba *Layers*: liga/desliga; clique no nome = layer atual; *Novo* ou `LN` cria layer (nome + cor ACI); painel *Propriedades* troca o layer da seleção |
-| Layouts | abas *Model / Layout…*; duplo clique num viewport = MSPACE (edita o model por ali); `PS` volta; viewport **travado** (como no template Araxá): zoom e pan movem a folha e a escala fica; `VT` destrava para reenquadrar (zoom/pan) e `EV` define a escala 1:N; ao salvar o enquadramento é gravado e o viewport volta travado. *⧉ Duplicar layout* ou `DL` (com a aba do layout aberta) cria uma folha nova copiando a atual |
+| Layouts | abas *Model / Layout…*; duplo clique num viewport = MSPACE (edita o model por ali); `PS` volta; viewport **travado** (como no template Araxá): zoom e pan movem a folha e a escala fica; `VT` destrava para reenquadrar (zoom/pan) e `EV` define a escala 1:N; ao salvar o enquadramento é gravado e o viewport volta travado. *⧉ Duplicar layout* ou `DL` (com a aba do layout aberta) cria uma folha nova copiando a atual. **Botão direito na aba**: duplicar, PDF da folha, PDF de todas, excluir (pendente até salvar, `Ctrl+Z` desfaz; o arquivo mantém pelo menos um layout) |
 | Carimbo e logo | aba *Carimbo* (com uma folha aberta): campos do carimbo, revisões e rótulos de vista; ☑ = mesmo valor em todas as folhas. *Logo do cliente…*: PNG/JPG vira desenho (hachuras) no bloco `LOGO_CLIENTE`, em todas as folhas. *Importar model*: copia o model de outro DWG/DXF |
-| Saída | *Salvar* `Ctrl+S` (DWG/DXF) · *PDF* `PLOT` (espaço atual, escala do layout) · *CSV* (atributos, blocos, textos, layers) · *PNG* · *SVG* |
+| Saída | *Salvar* `Ctrl+S` (DWG/DXF) · *PDF ▾*: folha atual (`PLOT`) ou **todas as folhas num PDF só** (`PDFTODAS`; uma página por layout, na ordem das abas, cada uma no tamanho e escala do seu page setup) · *CSV* (atributos, blocos, textos, layers) · *PNG* · *SVG* |
 
 O DWG é gravado na **mesma versão** do arquivo de origem.
 

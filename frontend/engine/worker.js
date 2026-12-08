@@ -44,6 +44,7 @@ const FN = {
   import: async (name, buf, fmt) => { const data = py.toPy(new Uint8Array(buf)); try { return wc.import_model(name, data, fmt); } finally { data.destroy(); } },
   plot: async (layout, mono) => { await plotSetup(); return wc.plot_svg(layout, mono); },
   extract: async (kind) => wc.extract(kind),
+  sheets: async () => wc.sheet_names(),
   close: async () => { wc.close(); return null; },
 };
 

@@ -625,19 +625,35 @@ def check_layout_name(name, taken: Iterable[str]) -> str:
     return name
 
 
-def _validate_sheets(doc: Drawing, sheets) -> None:
+def _validate_sheets(doc: Drawing, sheets, dels=()) -> None:
     if not isinstance(sheets, list):
         raise ChangeError("sheets: formato inválido")
     if len(sheets) > MAX_NEW_LAYOUTS:
         raise ChangeError(f"no máximo {MAX_NEW_LAYOUTS} layouts novos por gravação")
-    names = [n for n in doc.layouts.names() if n.lower() != "model"]
+    names = [n for n in doc.layouts.names() if n.lower() != "model"]  # origens possíveis (inclui as excluídas)
+    taken = [n for n in names if n not in dels]  # nome de layout excluído pode ser reusado
     for i, op in enumerate(sheets):
         if not isinstance(op, dict):
             raise ChangeError(f"layout novo {i}: formato inválido")
         src = op.get("from")
         if not isinstance(src, str) or src.lower() == "model" or src not in names:
             raise ChangeError(f"layout novo {i}: layout de origem inexistente ({src!r})")
-        names.append(check_layout_name(op.get("name"), names))
+        new = check_layout_name(op.get("name"), taken)
+        names.append(new)
+        taken.append(new)
+
+
+def _validate_deletes(doc: Drawing, dels, sheets) -> None:
+    if not isinstance(dels, list) or not all(isinstance(n, str) for n in dels):
+        raise ChangeError("exclusão de layout: formato inválido")
+    names = [n for n in doc.layouts.names() if n.lower() != "model"]
+    for n in dels:
+        if n.lower() == "model" or n not in names:
+            raise ChangeError(f"exclusão de layout: {n!r} não existe")
+    if len(set(dels)) != len(dels):
+        raise ChangeError("exclusão de layout repetida")
+    if len(names) - len(dels) + len(sheets) < 1:
+        raise ChangeError("o arquivo precisa ficar com pelo menos um layout")
 
 
 def duplicate_layout(doc: Drawing, src: str, name: str) -> tuple[int, dict[str, str]]:
@@ -852,7 +868,8 @@ def set_viewport_view(vp, center, height) -> None:
 
 def validate(doc: Drawing, changes: dict) -> None:
     """Confere o pedido inteiro antes de aplicar qualquer coisa; levanta ChangeError."""
-    _validate_sheets(doc, changes.get("sheets") or [])
+    _validate_deletes(doc, changes.get("deletes") or [], changes.get("sheets") or [])
+    _validate_sheets(doc, changes.get("sheets") or [], changes.get("deletes") or [])
     _validate_views(doc, changes.get("views") or [], changes.get("sheets") or [])
     _validate_attribs(doc, changes.get("attribs") or [], changes.get("sheets") or [])
     _validate_logo(doc, changes.get("logo"))
@@ -1031,10 +1048,15 @@ def apply_changes(doc: Drawing, changes: dict) -> dict:
     msp = doc.modelspace()
     stats = {"update": 0, "delete": 0, "add": 0, "ops": 0, "layers": 0, "sheets": 0, "skipped": []}
     stats["views"] = 0
+    doomed = {}
+    for i, n in enumerate(changes.get("deletes") or []):  # libera o nome; o layout ainda pode ser origem de cópia
+        tmp = f"__cadx_excluir_{i}"
+        doc.layouts.rename(n, tmp)
+        doomed[n] = tmp
     hmaps: dict[str, tuple[str, dict]] = {}  # layout novo -> (origem, handles originais -> da cópia)
     for op in changes.get("sheets") or []:
         name = op["name"].strip()
-        bad, hmap = duplicate_layout(doc, op["from"], name)
+        bad, hmap = duplicate_layout(doc, doomed.get(op["from"], op["from"]), name)
         hmaps[name.lower()] = (op["from"], hmap)
         stats["sheets"] += 1
         if bad:
@@ -1058,6 +1080,9 @@ def apply_changes(doc: Drawing, changes: dict) -> dict:
     if changes.get("logo"):
         set_logo(doc, changes["logo"])
         stats["logo"] = 1
+    for tmp in doomed.values():
+        doc.layouts.delete(tmp)
+    stats["deletes"] = len(doomed)
     for ly in changes.get("layers") or []:
         if ly["name"] not in doc.layers:
             doc.layers.add(ly["name"], color=ly.get("color", 7))

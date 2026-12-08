@@ -20,7 +20,7 @@ const BIG = 20000; // acima disso, pan/zoom deslocam a imagem e redesenham ao pa
 const S = {
   doc: null, model: [], layouts: [], groups: new Map(),
   space: "Model", views: {}, vp: null,
-  layerOn: new Set(), newLayers: [], ops: [], sheets: [], vpBase: new Map(),
+  layerOn: new Set(), newLayers: [], ops: [], sheets: [], dels: [], vpBase: new Map(),
   baseline: new Map(),
   bg: "dark", ortho: false, osnap: true, grid: false, lwt: false,
   cmd: null, sel: new Set(), ask: null,
@@ -621,7 +621,7 @@ const EDIT_KEYS = ["layer", "start", "end", "text", "height", "rotation", "inser
 const snapshot = (e) => JSON.stringify(EDIT_KEYS.reduce((o, k) => (k in e ? (o[k] = e[k], o) : o), {}));
 
 function change() {
-  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [], fields: [], logos: [] };
+  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [], fields: [], logos: [], drops: [] };
   ch.mod = (e) => { if (!ch.mods.has(e) && !ch.added.includes(e)) ch.mods.set(e, clone(e)); return e; };
   ch.add = (e) => { S.model.push(e); ch.added.push(e); return e; };
   ch.remove = (e) => { const i = S.model.indexOf(e); if (i >= 0) { S.model.splice(i, 1); ch.removed.push([e, i]); } };
@@ -630,10 +630,11 @@ function change() {
   ch.sheet = (op, L) => { S.sheets.push(op); S.layouts.push(L); ch.sheets.push([op, L]); };
   ch.field = (L, f, v) => { ch.fields.push([L, f, f.value, v]); setField(L, f, v); };
   ch.logo = (lg) => { ch.logos.push([S.logo, lg]); S.logo = lg; };
+  ch.dropLayout = (L, i, fresh) => { const r = [L, i, fresh]; ch.drops.push(r); dropLayout(r); };
   return ch;
 }
 function commit(ch, label) {
-  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length && !ch.fields.length && !ch.logos.length) return;
+  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length && !ch.fields.length && !ch.logos.length && !ch.drops.length) return;
   ch.after = new Map([...ch.mods.keys()].map((e) => [e, clone(e)]));
   ch.label = label; S.undo.push(ch); if (S.undo.length > 300) S.undo.shift(); S.redo = [];
   afterChange();
@@ -646,6 +647,7 @@ function undo() {
   for (const [e, i] of [...ch.removed].reverse()) S.model.splice(i, 0, e);
   for (const o of ch.ops) S.ops.splice(S.ops.lastIndexOf(o), 1);
   for (const l of ch.layers) { S.newLayers.splice(S.newLayers.indexOf(l), 1); S.doc.layers.splice(S.doc.layers.indexOf(l.info), 1); }
+  for (const r of [...ch.drops].reverse()) restoreLayout(r);
   for (const [L, f, old] of [...ch.fields].reverse()) setField(L, f, old);
   for (const [old] of [...ch.logos].reverse()) S.logo = old;
   for (const [op, L] of [...ch.sheets].reverse()) {
@@ -663,6 +665,7 @@ function redo() {
   for (const l of ch.layers) { S.newLayers.push(l); S.doc.layers.push(l.info); }
   for (const [op, L] of ch.sheets) { S.sheets.push(op); S.layouts.push(L); }
   for (const [L, f, , v] of ch.fields) setField(L, f, v);
+  for (const r of ch.drops) dropLayout(r);
   for (const [, lg] of ch.logos) S.logo = lg;
   S.undo.push(ch); log(`Refeito: ${ch.label || "edição"}`); afterChange();
 }
@@ -709,7 +712,7 @@ function setLayerKeys(keys, name) {
 }
 
 function diff() {
-  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews(), attribs: fieldEdits() };
+  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews(), attribs: fieldEdits(), deletes: S.dels.slice() };
   if (S.logo) ch.logo = { w: S.logo.w, h: S.logo.h, rects: S.logo.rects };
   for (const e of S.model) {
     if (!e.editable) continue;
@@ -730,12 +733,12 @@ function vpViews() {
   }
   return out;
 }
-function dirtyCount() { const d = diff(); return d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length + d.attribs.length + (d.logo ? 1 : 0); }
+function dirtyCount() { const d = diff(); return d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length + d.attribs.length + d.deletes.length + (d.logo ? 1 : 0); }
 function updateDirty() {
   if (!S.doc) return;
   const d = diff(), parts = [[d.update, "editada(s)"], [d.add, "nova(s)"], [d.delete, "apagada(s)"], [d.ops, "operação(ões) em blocos/outros"],
     [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.views, "viewport(s) reenquadrado(s)"],
-    [d.attribs, "campo(s) do carimbo"], [d.logo ? [1] : [], "logo do cliente"]].filter(([a]) => a.length);
+    [d.attribs, "campo(s) do carimbo"], [d.deletes, "layout(s) excluído(s)"], [d.logo ? [1] : [], "logo do cliente"]].filter(([a]) => a.length);
   $("dirty").textContent = parts.length ? "Não salvo: " + parts.map(([a, t]) => `${a.length} ${t}`).join(" · ") : "";
 }
 
@@ -1049,15 +1052,54 @@ $("fileImport").onchange = async (ev) => {
 
 // ------------------------------------------------------------ duplicar layout
 /** menu do botão direito na aba do layout */
-function tabMenu(ev, name) {
+function popMenu(x, y, items, below) {
   closeTabMenu();
-  const m = el("div", { id: "tabMenu" },
-    el("button", { textContent: `⧉ Duplicar "${name}"…`, onclick: () => { closeTabMenu(); if (S.space !== name) setSpace(name); duplicateLayout(); } }),
-    el("button", { textContent: "PDF deste layout", onclick: () => { closeTabMenu(); if (S.space !== name) setSpace(name); plotPdf(); } }));
+  const m = el("div", { id: "tabMenu" }, ...items.map(([text, fn, cls, dis]) =>
+    el("button", { textContent: text, className: cls || "", disabled: !!dis, onclick: () => { closeTabMenu(); fn(); } })));
   document.body.append(m);
   const r = m.getBoundingClientRect();
-  m.style.left = Math.min(ev.clientX, innerWidth - r.width - 4) + "px"; m.style.top = Math.max(4, ev.clientY - r.height - 4) + "px";
+  m.style.left = Math.min(x, innerWidth - r.width - 4) + "px"; m.style.top = (below ? y : Math.max(4, y - r.height - 4)) + "px";
   setTimeout(() => addEventListener("mousedown", closeTabMenuOutside, true), 0);
+}
+function tabMenu(ev, name) {
+  const go = (fn) => () => { if (S.space !== name) setSpace(name); fn(); };
+  popMenu(ev.clientX, ev.clientY, [
+    [`⧉ Duplicar "${name}"…`, go(duplicateLayout)],
+    ["PDF deste layout", go(plotPdf)],
+    [`PDF de todas as folhas (${S.layouts.length})`, plotAll],
+    [`✕ Excluir "${name}"…`, () => deleteLayout(name), "danger", S.layouts.length <= 1],
+  ]);
+}
+function pdfMenu() {
+  const r = $("btnPlot").getBoundingClientRect();
+  popMenu(r.left, r.bottom + 2, [
+    [S.space === "Model" ? "PDF do Model (A3)" : `PDF da folha ${S.space}`, plotPdf],
+    [`PDF de todas as folhas (${S.layouts.length})`, plotAll, "", !S.layouts.length],
+  ], true);
+}
+
+// ------------------------------------------------------------ excluir layout
+// Fica pendente até salvar (a aba some, Ctrl+Z traz de volta); o arquivo tem de manter pelo menos um layout.
+function deleteLayout(name) {
+  const i = S.layouts.findIndex((l) => l.name === name); if (i < 0) return;
+  if (S.layouts.length <= 1) { alert("O arquivo precisa ter pelo menos um layout."); return; }
+  const fresh = S.sheets.find((o) => o.name === name);
+  if (fresh && S.sheets.some((o) => o.from === name)) { alert(`"${name}" é origem de outra folha nova. Salve antes de excluí-la.`); return; }
+  if (!confirm(`Excluir o layout "${name}"?\n\nA folha (carimbo, viewports) sai do arquivo ao salvar. O desenho do model não é afetado.\nAntes de salvar, Ctrl+Z traz a folha de volta.`)) return;
+  const L = S.layouts[i], here = S.space === name, ch = change(); ch.dropLayout(L, i, fresh); commit(ch, `excluir layout ${name}`);
+  if (here) setSpace(S.layouts[Math.min(i, S.layouts.length - 1)].name);
+  log(`Layout ${name} excluído. Vai para o arquivo ao salvar; Ctrl+Z desfaz.`);
+}
+function dropLayout(rec) {
+  const [L, i, fresh] = rec;
+  S.layouts.splice(S.layouts.indexOf(L), 1);
+  if (fresh) S.sheets.splice(S.sheets.indexOf(fresh), 1); else S.dels.push(L.name);
+  if (S.space === L.name) { S.space = "Model"; S.vp = null; S.sel.clear(); }
+}
+function restoreLayout(rec) {
+  const [L, i, fresh] = rec;
+  S.layouts.splice(Math.min(i, S.layouts.length), 0, L);
+  if (fresh) S.sheets.push(fresh); else S.dels.splice(S.dels.indexOf(L.name), 1);
 }
 function closeTabMenuOutside(ev) { if (!ev.target.closest("#tabMenu")) closeTabMenu(); }
 function closeTabMenu() { document.getElementById("tabMenu")?.remove(); removeEventListener("mousedown", closeTabMenuOutside, true); }
@@ -1366,7 +1408,7 @@ const ALIASES = {
   erase: ["E", "ERASE", "APAGAR", "DEL"], undo: ["U", "UNDO", "DESFAZER"], redo: ["REDO", "REFAZER"], fit: ["Z", "ZE", "ZOOM", "EXTENSAO"],
   bg: ["B", "FUNDO"], layers: ["LA", "LAYER"], newlayer: ["LN", "NOVOLAYER"], find: ["FIND", "LOCALIZAR"], ms: ["MS", "MSPACE"], ps: ["PS", "PSPACE"],
   duplayout: ["DL", "DUPLAYOUT", "DUPLICARLAYOUT", "LAYOUT"], vpscale: ["EV", "VPSCALE"], vplock: ["VT", "VPTRAVA", "VPLOCK"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
-  png: ["PNG"], svg: ["SVG"], plot: ["PLOT", "PLOTAR", "PDF"], save: ["SAVE", "QSAVE", "SALVAR"], regen: ["RE", "REGEN"], all: ["TODOS", "ALL"],
+  png: ["PNG"], svg: ["SVG"], plot: ["PLOT", "PLOTAR", "PDF"], plotall: ["PDFTODAS", "PLOTTODAS"], save: ["SAVE", "QSAVE", "SALVAR"], regen: ["RE", "REGEN"], all: ["TODOS", "ALL"],
 };
 const CMD = {};
 for (const [k, list] of Object.entries(ALIASES)) for (const a of list) CMD[a] = k;
@@ -1447,6 +1489,7 @@ function runCommand(c, args = []) {
     case "png": exportPng(); break;
     case "svg": exportSvg(); break;
     case "plot": plotPdf(); break;
+    case "plotall": plotAll(); break;
     case "save": save(); break;
     case "all": selectAll(); break;
     case "regen": S.model.forEach(touch); S.layouts.forEach((l) => l.entities.forEach(touch)); draw(); break;
@@ -1654,6 +1697,13 @@ function exportSvg() {
     `<rect width="100%" height="100%" fill="${L ? C.page : C.bg}"/>${body}</svg>`;
   download(URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })), stem() + ".svg"); log("SVG exportado.");
 }
+async function plotAll() {
+  if (!S.doc) return;
+  if (!S.layouts.length) { alert("Este desenho não tem folhas (layouts)."); return; }
+  if (dirtyCount() && !confirm("Há alterações não salvas (inclusive folhas novas ou excluídas). O PDF usa o último estado salvo/aberto. Continuar?")) return;
+  log("Plotando todas as folhas em PDF…");
+  try { await api.plotAll(); status("PDF de todas as folhas gerado."); } catch (e) { status("Erro: " + e.message); alert(e.message); }
+}
 async function plotPdf() {
   if (!S.doc) return;
   if (S.sheets.some((o) => o.name === S.space)) { alert(`O layout ${S.space} ainda não foi salvo. Salve antes de plotar.`); return; }
@@ -1677,7 +1727,7 @@ $("btnZoomIn").onclick = () => { const [w, h] = cssSize(); zoomAt(w / 2, h / 2, 
 $("btnZoomOut").onclick = () => { const [w, h] = cssSize(); zoomAt(w / 2, h / 2, 1 / 1.25); };
 $("btnPng").onclick = exportPng;
 $("btnSvg").onclick = exportSvg;
-$("btnPlot").onclick = plotPdf;
+$("btnPlot").onclick = pdfMenu;
 
 // ------------------------------------------------------------ motor: servidor local (FastAPI) ou navegador (Pyodide)
 // Com o servidor local (iniciar.bat) as operações vão para /api. Sem ele (hospedagem estática, ex. araxaeletrica.com.br/cad)
@@ -1699,16 +1749,20 @@ function eng(fn, ...args) {
 async function apiJson(r) { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.detail || r.statusText); return j; }
 function downloadBlob(blob, name) { const u = URL.createObjectURL(blob); download(u, name); setTimeout(() => URL.revokeObjectURL(u), 60000); }
 function b64Blob(b64) { const s = atob(b64), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return new Blob([a], { type: "application/octet-stream" }); }
-async function svgToPdf(j) {
+/** uma ou mais páginas (SVG da folha) → um PDF; `next()` devolve a próxima página ou null */
+async function svgToPdf(j, next) {
   status("Gerando PDF…");
   const [{ jsPDF }, { svg2pdf }] = await Promise.all([import(CDN.jspdf), import(CDN.svg2pdf)]);
-  const svg = new DOMParser().parseFromString(j.svg, "image/svg+xml").documentElement;
-  const host = el("div", { style: "position:absolute;left:-99999px;top:0;width:0;height:0;overflow:hidden" }); host.append(svg); document.body.append(host);
-  try {
-    const pdf = new jsPDF({ unit: "mm", format: [j.w, j.h], orientation: j.w > j.h ? "landscape" : "portrait" });
-    await svg2pdf(svg, pdf, { x: 0, y: 0, width: j.w, height: j.h });
-    downloadBlob(pdf.output("blob"), j.file);
-  } finally { host.remove(); }
+  let pdf = null, n = 0;
+  for (let pg = j; pg; pg = next ? await next() : null) {
+    const or = pg.w > pg.h ? "landscape" : "portrait";
+    if (!pdf) pdf = new jsPDF({ unit: "mm", format: [pg.w, pg.h], orientation: or }); else pdf.addPage([pg.w, pg.h], or);
+    const svg = new DOMParser().parseFromString(pg.svg, "image/svg+xml").documentElement;
+    const host = el("div", { style: "position:absolute;left:-99999px;top:0;width:0;height:0;overflow:hidden" }); host.append(svg); document.body.append(host);
+    try { await svg2pdf(svg, pdf, { x: 0, y: 0, width: pg.w, height: pg.h }); } finally { host.remove(); }
+    status(`Gerando PDF… página ${++n}`);
+  }
+  downloadBlob(pdf.output("blob"), j.file);
 }
 const api = {
   async open(f) {
@@ -1734,6 +1788,14 @@ const api = {
   async plot(layout) {
     if (!API.web) { download(`api/plot/${S.doc.session}?layout=${encodeURIComponent(layout)}`, ""); return; }
     await svgToPdf(JSON.parse(await eng("plot", layout, true)));
+  },
+  async plotAll() {
+    if (!API.web) { download(`api/plot_all/${S.doc.session}`, ""); return; }
+    const { names, file } = JSON.parse(await eng("sheets"));
+    let i = 0;
+    const page = async () => (i < names.length ? JSON.parse(await eng("plot", names[i++], true)) : null);
+    const first = await page(); first.file = file;
+    await svgToPdf(first, page);
   },
   async extract(kind) {
     if (!API.web) { download(`api/extract/${S.doc.session}?kind=${kind}`, ""); return; }
@@ -1769,7 +1831,7 @@ async function startEngine() {
 // ------------------------------------------------------------ abrir / salvar
 function load(data, keepView) {
   const prevVp = S.vp && S.vp.handle, prevLayer = $("layer").value;
-  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = []; S.logo = null;
+  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = []; S.dels = []; S.logo = null;
   for (const L of S.layouts) for (const f of L.fields || []) f.v0 = f.value;
   S.vpBase = new Map(S.layouts.flatMap((L) => L.viewports.map((vp) => [vp, JSON.stringify(vp.m)])));
   S.sel.clear(); S.newId = 1;
@@ -1814,7 +1876,7 @@ async function save() {
     const j = await api.save({ ...ch, format: fmtSel });
     load({ ...j.drawing, session: S.doc.session, filename: S.doc.filename }, true);
     const st = j.stats;
-    status(`Salvo ${j.file} — ${st.update} editadas, ${st.add} novas, ${st.delete} apagadas, ${st.ops} operações${st.sheets ? `, ${st.sheets} layout(s) novo(s)` : ""}${st.views ? `, ${st.views} viewport(s) reenquadrado(s)` : ""}${st.attribs ? `, ${st.attribs} campo(s) do carimbo` : ""}${st.logo ? ", logo do cliente" : ""}${st.skipped.length ? `, ${st.skipped.length} ignoradas` : ""}.`);
+    status(`Salvo ${j.file} — ${st.update} editadas, ${st.add} novas, ${st.delete} apagadas, ${st.ops} operações${st.sheets ? `, ${st.sheets} layout(s) novo(s)` : ""}${st.views ? `, ${st.views} viewport(s) reenquadrado(s)` : ""}${st.attribs ? `, ${st.attribs} campo(s) do carimbo` : ""}${st.logo ? ", logo do cliente" : ""}${st.deletes ? `, ${st.deletes} layout(s) excluído(s)` : ""}${st.skipped.length ? `, ${st.skipped.length} ignoradas` : ""}.`);
     if (st.skipped.length) log("Ignorados: " + st.skipped.join(", "));
   } catch (e) { status("Erro: " + e.message); alert(e.message); }
 }

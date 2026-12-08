@@ -53,6 +53,24 @@ def pdf_bytes(doc: Drawing, name: str = "Model", mono: bool = True) -> bytes:
     return backend.get_pdf_bytes(page, settings=settings, render_box=box)
 
 
+def sheet_names(doc: Drawing) -> list[str]:
+    """Layouts na ordem das abas (todas as folhas)."""
+    return [n for n in doc.layouts.names_in_taborder() if n.lower() != "model"]
+
+
+def pdf_all(doc: Drawing, mono: bool = True) -> bytes:
+    """Todas as folhas num PDF só, uma página por layout, cada uma no tamanho e escala do seu page setup."""
+    import pymupdf
+
+    out = pymupdf.open()
+    for name in sheet_names(doc):
+        with pymupdf.open(stream=pdf_bytes(doc, name, mono), filetype="pdf") as one:
+            out.insert_pdf(one)
+    if not out.page_count:
+        raise KeyError("o desenho não tem layouts")
+    return out.tobytes(garbage=3, deflate=True)
+
+
 def svg_page(doc: Drawing, name: str = "Model", mono: bool = True) -> tuple[str, float, float]:
     """SVG da folha e o tamanho da folha em mm (largura, altura)."""
     from ezdxf.addons.drawing import svg

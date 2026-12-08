@@ -172,3 +172,49 @@ def test_viewport_com_status_zero_de_layout_nao_aberto_aparece(doc):
         v.dxf.status, v.dxf.id = 0, 0
     off.dxf.flags = drawing.VP_OFF  # desligado de verdade continua fora
     assert len(_layout(drawing.to_json(doc))["viewports"]) == 1
+
+
+# ---------------------------------------------------------------- excluir layout
+
+def test_excluir_layout(doc):
+    drawing.apply_changes(doc, {"sheets": [{"from": "FL-01", "name": "FL-02"}]})
+    st = drawing.apply_changes(doc, {"deletes": ["FL-01"]})
+    assert st["deletes"] == 1
+    assert [L["name"] for L in drawing.to_json(doc)["layouts"] if L["name"].startswith("FL")] == ["FL-02"]
+
+
+def test_excluir_e_reusar_o_nome_e_copiar_do_excluido_no_mesmo_salvar(doc):
+    # FL-01 sai, mas antes serve de origem para a cópia que herda o nome FL-01
+    drawing.apply_changes(doc, {"deletes": ["FL-01"], "sheets": [{"from": "FL-01", "name": "FL-01"}]})
+    j = drawing.to_json(doc)
+    L = _layout(j)
+    assert L["viewports"] and L["viewports"][0]["locked"]
+    assert not any(n.startswith("__cadx") for n in doc.layouts.names())
+
+
+@pytest.mark.parametrize("dels, msg", [
+    (["NAO-EXISTE"], "não existe"),
+    (["Model"], "não existe"),
+    (["FL-01", "FL-01"], "repetida"),
+])
+def test_excluir_recusa_pedido_ruim(doc, dels, msg):
+    with pytest.raises(drawing.ChangeError, match=msg):
+        drawing.validate(doc, {"deletes": dels})
+
+
+def test_nao_exclui_o_ultimo_layout():
+    d = ezdxf.new("R2018")
+    only = [n for n in d.layouts.names() if n != "Model"]
+    with pytest.raises(drawing.ChangeError, match="pelo menos um layout"):
+        drawing.validate(d, {"deletes": only})
+
+
+def test_pdf_de_todas_as_folhas(doc):
+    pymupdf = pytest.importorskip("pymupdf")
+    drawing.apply_changes(doc, {"sheets": [{"from": "FL-01", "name": "FL-02"}]})
+    pdf = plot.pdf_all(doc)
+    with pymupdf.open(stream=pdf, filetype="pdf") as f:
+        n_folhas = len(plot.sheet_names(doc))
+        assert f.page_count == n_folhas >= 2
+        w, h = f[1].rect.width * 25.4 / 72, f[1].rect.height * 25.4 / 72
+        assert (round(w), round(h)) == (841, 594)

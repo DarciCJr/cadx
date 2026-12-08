@@ -106,6 +106,7 @@ class SaveRequest(BaseModel):
     add: list[dict] = []
     ops: list[dict] = []
     layers: list[dict] = []
+    deletes: list[str] = []  # layouts excluídos (nomes)
     sheets: list[dict] = []  # layouts novos: [{"from": "FL-01", "name": "FL-03"}]
     views: list[dict] = []
     attribs: list[dict] = []  # campos do carimbo: [{"layout", "h", "tag", "value"}]
@@ -192,6 +193,20 @@ def plot_pdf(sid: str, layout: str = "Model", mono: bool = True):
     except Exception as exc:
         raise HTTPException(500, f"Falha ao plotar: {exc}")
     name = f"{Path(s['name']).stem}_{layout}_{datetime.now():%Y%m%d_%H%M}.pdf"
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/api/plot_all/{sid}")
+def plot_pdf_all(sid: str, mono: bool = True):
+    """Todas as folhas (layouts, na ordem das abas) num PDF só. Usa o estado salvo/aberto."""
+    s = _session(sid)
+    try:
+        pdf = plot.pdf_all(s["doc"], mono)
+    except KeyError as exc:
+        raise HTTPException(404, f"Nada para plotar: {exc}")
+    except Exception as exc:
+        raise HTTPException(500, f"Falha ao plotar: {exc}")
+    name = f"{Path(s['name']).stem}_FOLHAS_{datetime.now():%Y%m%d_%H%M}.pdf"
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 

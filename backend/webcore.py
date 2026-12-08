@@ -57,7 +57,7 @@ def save(changes_json: str) -> str:
     doc = _S["doc"]
     changes = json.loads(changes_json)
     fmt = changes.pop("format", "dxf")
-    for k in ("update", "delete", "add", "ops", "layers", "sheets", "views", "attribs"):
+    for k in ("update", "delete", "add", "ops", "layers", "sheets", "views", "attribs", "deletes"):
         changes.setdefault(k, [])
     drawing.validate(doc, changes)  # ChangeError: nada aplicado
     ext = ".dwg" if fmt == "dwg" and dwg_io.dwg_available() else ".dxf"
@@ -127,6 +127,12 @@ def plot_svg(layout: str = "Model", mono: bool = True) -> str:
 
     svg, w, h = plot.svg_page(_S["doc"], layout, mono)
     return json.dumps({"svg": svg, "w": w, "h": h, "file": f"{Path(_S['name']).stem}_{layout}_{_stamp()}.pdf"})
+
+
+def sheet_names() -> str:
+    """Layouts na ordem das abas, para o PDF de todas as folhas (o navegador junta as páginas)."""
+    names = [n for n in _S["doc"].layouts.names_in_taborder() if n.lower() != "model"]
+    return json.dumps({"names": names, "file": f"{Path(_S['name']).stem}_FOLHAS_{_stamp()}.pdf"}, ensure_ascii=False)
 
 
 def extract(kind: str) -> str:
