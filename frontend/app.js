@@ -621,17 +621,19 @@ const EDIT_KEYS = ["layer", "start", "end", "text", "height", "rotation", "inser
 const snapshot = (e) => JSON.stringify(EDIT_KEYS.reduce((o, k) => (k in e ? (o[k] = e[k], o) : o), {}));
 
 function change() {
-  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [] };
+  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [], fields: [], logos: [] };
   ch.mod = (e) => { if (!ch.mods.has(e) && !ch.added.includes(e)) ch.mods.set(e, clone(e)); return e; };
   ch.add = (e) => { S.model.push(e); ch.added.push(e); return e; };
   ch.remove = (e) => { const i = S.model.indexOf(e); if (i >= 0) { S.model.splice(i, 1); ch.removed.push([e, i]); } };
   ch.op = (o) => { S.ops.push(o); ch.ops.push(o); };
   ch.layer = (l) => { S.newLayers.push(l); S.doc.layers.push(l.info); S.layerOn.add(l.name); ch.layers.push(l); };
   ch.sheet = (op, L) => { S.sheets.push(op); S.layouts.push(L); ch.sheets.push([op, L]); };
+  ch.field = (L, f, v) => { ch.fields.push([L, f, f.value, v]); setField(L, f, v); };
+  ch.logo = (lg) => { ch.logos.push([S.logo, lg]); S.logo = lg; };
   return ch;
 }
 function commit(ch, label) {
-  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length) return;
+  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length && !ch.fields.length && !ch.logos.length) return;
   ch.after = new Map([...ch.mods.keys()].map((e) => [e, clone(e)]));
   ch.label = label; S.undo.push(ch); if (S.undo.length > 300) S.undo.shift(); S.redo = [];
   afterChange();
@@ -644,6 +646,8 @@ function undo() {
   for (const [e, i] of [...ch.removed].reverse()) S.model.splice(i, 0, e);
   for (const o of ch.ops) S.ops.splice(S.ops.lastIndexOf(o), 1);
   for (const l of ch.layers) { S.newLayers.splice(S.newLayers.indexOf(l), 1); S.doc.layers.splice(S.doc.layers.indexOf(l.info), 1); }
+  for (const [L, f, old] of [...ch.fields].reverse()) setField(L, f, old);
+  for (const [old] of [...ch.logos].reverse()) S.logo = old;
   for (const [op, L] of [...ch.sheets].reverse()) {
     S.sheets.splice(S.sheets.indexOf(op), 1); S.layouts.splice(S.layouts.indexOf(L), 1);
     if (S.space === L.name) { S.space = op.from; S.vp = null; S.sel.clear(); }
@@ -658,9 +662,11 @@ function redo() {
   for (const o of ch.ops) S.ops.push(o);
   for (const l of ch.layers) { S.newLayers.push(l); S.doc.layers.push(l.info); }
   for (const [op, L] of ch.sheets) { S.sheets.push(op); S.layouts.push(L); }
+  for (const [L, f, , v] of ch.fields) setField(L, f, v);
+  for (const [, lg] of ch.logos) S.logo = lg;
   S.undo.push(ch); log(`Refeito: ${ch.label || "edição"}`); afterChange();
 }
-function afterChange() { rebuildIndex(); renderSpaces(); updateBadge(); updateDirty(); refreshLayers(); showProps(); updateSelInfo(); draw(); }
+function afterChange() { rebuildIndex(); renderSpaces(); updateBadge(); renderStamp(); updateDirty(); refreshLayers(); showProps(); updateSelInfo(); draw(); }
 
 const isEd = (items) => items.length === 1 && items[0].editable;
 /** aplica uma matriz aos objetos: editáveis no próprio objeto; demais viram operação para o servidor */
@@ -703,7 +709,8 @@ function setLayerKeys(keys, name) {
 }
 
 function diff() {
-  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews() };
+  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews(), attribs: fieldEdits() };
+  if (S.logo) ch.logo = { w: S.logo.w, h: S.logo.h, rects: S.logo.rects };
   for (const e of S.model) {
     if (!e.editable) continue;
     if (String(e.handle).startsWith("new-")) { const o = clone(e); if (o.type === "DIM") o.type = "DIMENSION"; ch.add.push(o); continue; }
@@ -723,18 +730,20 @@ function vpViews() {
   }
   return out;
 }
-function dirtyCount() { const d = diff(); return d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length; }
+function dirtyCount() { const d = diff(); return d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length + d.attribs.length + (d.logo ? 1 : 0); }
 function updateDirty() {
   if (!S.doc) return;
   const d = diff(), parts = [[d.update, "editada(s)"], [d.add, "nova(s)"], [d.delete, "apagada(s)"], [d.ops, "operação(ões) em blocos/outros"],
-    [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.views, "viewport(s) reenquadrado(s)"]].filter(([a]) => a.length);
+    [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.views, "viewport(s) reenquadrado(s)"],
+    [d.attribs, "campo(s) do carimbo"], [d.logo ? [1] : [], "logo do cliente"]].filter(([a]) => a.length);
   $("dirty").textContent = parts.length ? "Não salvo: " + parts.map(([a, t]) => `${a.length} ${t}`).join(" · ") : "";
 }
 
 // ------------------------------------------------------------ painel lateral
 function setTab(t) {
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
-  for (const p of ["props", "layers", "info"]) $("tab-" + p).hidden = p !== t;
+  for (const p of ["props", "layers", "stamp", "info"]) $("tab-" + p).hidden = p !== t;
+  if (t === "stamp") renderStamp();
 }
 document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -904,6 +913,140 @@ function renderSpaces() {
   }));
 }
 
+// ------------------------------------------------------------ carimbo (atributos do papel) e logo do cliente
+// Campos = atributos visíveis dos blocos da folha (carimbo, revisões, rótulos). "Todas as folhas" grava o mesmo valor
+// no mesmo campo (bloco + linha + tag) das outras folhas. Tudo fica pendente até salvar e entra no Ctrl+Z.
+const FIELD_LABEL = {
+  NOME_PROJETO: "Projeto", ENDERECO: "Endereço", NIVEL_PROJ: "Nível do projeto", TITULO: "Título", SUBTITULO: "Subtítulo",
+  CODCLIENTE: "Nº cliente", ESC: "Escala", "XX/XX/XXXX": "Data", FL: "Total de folhas (/NN)", N: "Folha nº", ELAB: "Elaborado",
+  VER: "Verificado", APR: "Aprovado", RESPTEC: "Responsável técnico", CREA: "CREA", N_ARAXA: "Nº Araxá",
+  REV: "Rev.", DATA: "Data", DESCR: "Natureza da revisão", SUBTIT: "Título da vista", SUBTITB: "Título da vista",
+  SUBTIT2: "Subtítulo da vista", ESCB: "Escala da vista", N_DESENHO: "Nº do desenho",
+};
+const normTag = (t) => t.normalize("NFKD").replace(/[^\w/]/g, "").toUpperCase();
+function fieldLabel(tag) {
+  const n = normTag(tag);
+  if (FIELD_LABEL[n]) return FIELD_LABEL[n];
+  let m;
+  if ((m = n.match(/^(NIVEL_PROJ|NOME_PROJ|TITULO_DOC|SUBTITULO_DOC)_CAPA/))) return "Capa: " + { NIVEL_PROJ: "nível", NOME_PROJ: "projeto", TITULO_DOC: "título", SUBTITULO_DOC: "subtítulo" }[m[1]];
+  if (n.startsWith("REFER")) return "Referências";
+  if (n.startsWith("NOTAS")) return "Notas";
+  return tag;
+}
+const fieldKey = (f) => `${f.kind}|${f.row}|${f.tag}`;
+const fieldText = (f, v) => (f.multi ? v : v.replace(/\n/g, " "));
+function setField(L, f, v) {
+  f.value = v;
+  for (const e of L.entities) if (e.grp === f.h && e.tag === f.tag) { e.text = fieldText(f, v); touch(e); }
+}
+function fieldEdits() {
+  const out = [];
+  for (const L of S.layouts) for (const f of L.fields || []) if (f.value !== f.v0) out.push({ layout: L.name, h: f.h, tag: f.tag, value: fieldText(f, f.value) });
+  return out;
+}
+function sameFields(f) { const k = fieldKey(f), out = []; for (const L of S.layouts) for (const g of L.fields || []) if (fieldKey(g) === k) out.push([L, g]); return out; }
+function editField(L, f, v, all) {
+  if (v === f.value && !all) return;
+  const ch = change();
+  for (const [M, g] of all ? sameFields(f) : [[L, f]]) if (g.value !== v) ch.field(M, g, v);
+  commit(ch, `carimbo: ${fieldLabel(f.tag)}`);
+  draw();
+}
+function renderStamp() {
+  const box = $("stampBody"); if (!box) return;
+  if ($("tab-stamp").hidden) return;
+  box.innerHTML = ""; box.className = "";
+  if (!S.doc) { box.className = "muted"; box.textContent = "Nenhum arquivo aberto."; return; }
+  const L = layout();
+  if (!L) { box.className = "muted"; box.textContent = "Abra a aba de uma folha (layout) para ver e editar o carimbo."; return; }
+  const hasLogo = S.layouts.some((M) => M.logo);
+  const logoBtn = el("button", { textContent: S.logo ? "Trocar logo do cliente…" : "Logo do cliente…", disabled: !hasLogo, onclick: () => $("fileLogo").click(),
+    title: hasLogo ? "Escolha a imagem (PNG/JPG). Ela vira desenho dentro do arquivo e aparece em todas as folhas." : "Este desenho não tem o espaço do logo: parta do modelo padrão (MODELO_ARAXA_A1)." });
+  box.append(el("div", { className: "stampHead" }, el("b", { textContent: `Folha ${L.name}` }), logoBtn));
+  box.append(el("p", { className: "muted hint", textContent: "Enter grava o campo. ☑ = mesmo valor em todas as folhas; desmarque para mudar só esta (ex.: título, folha nº)." }));
+  if (S.logo) box.append(el("div", { className: "logoPrev" }, el("img", { src: S.logo.preview, alt: "logo" }),
+    el("span", { className: "muted", textContent: `${S.logo.name} · ${S.logo.rects.length} retângulos · aparece no desenho ao salvar (Ctrl+Z desfaz)` })));
+  const fields = L.fields || [];
+  if (!fields.length) { box.append(el("p", { className: "muted", textContent: "Esta folha não tem blocos com atributos." })); return; }
+  let group = "";
+  for (const f of fields) {
+    const g = f.kind === "carimbo" ? "Carimbo" : /^REVIS/i.test(f.kind) ? `Revisão — linha ${f.row + 1}` : `Bloco ${f.kind}${f.row ? ` (${f.row + 1})` : ""}`;
+    if (g !== group) { group = g; box.append(el("h4", { textContent: g })); }
+    const peers = sameFields(f), shared = peers.length > 1, same = shared && peers.every(([, x]) => x.value === f.value);
+    const input = f.multi ? el("textarea", { rows: Math.min(5, f.value.split("\n").length + 1), value: f.value }) : el("input", { value: f.value });
+    const all = el("input", { type: "checkbox", checked: same, title: "Aplicar o mesmo valor em todas as folhas" });
+    input.onchange = () => editField(L, f, input.value, shared && all.checked);
+    input.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === "Enter" && !f.multi) input.blur(); };
+    box.append(el("label", { className: "field" + (f.value !== f.v0 ? " changed" : "") },
+      el("span", { textContent: fieldLabel(f.tag), title: f.tag }), input,
+      shared ? el("span", { className: "all", title: "Aplicar o mesmo valor em todas as folhas" }, all) : el("span")));
+  }
+}
+$("fileLogo").onchange = async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = ""; if (!f || !S.doc) return;
+  try {
+    status(`Convertendo ${f.name}…`);
+    const lg = await vectorizeLogo(f);
+    const ch = change(); ch.logo(lg); commit(ch, "logo do cliente");
+    status(`Logo ${f.name} pronto: ${lg.w}×${lg.h} px, ${lg.colors} cores. Salve para gravar em todas as folhas.`);
+  } catch (e) { status("Erro: " + e.message); alert(e.message); }
+};
+/** imagem → retângulos de cor (pixels agrupados), sem fundo branco/transparente; vira hachura no servidor */
+async function vectorizeLogo(file) {
+  const img = await createImageBitmap(file).catch(() => { throw new Error("Imagem não reconhecida: use PNG ou JPG."); });
+  for (const MAX of [360, 260, 180, 120]) {
+    const k = Math.min(1, MAX / Math.max(img.width, img.height));
+    const W = Math.max(1, Math.round(img.width * k)), H = Math.max(1, Math.round(img.height * k));
+    const c = el("canvas", { width: W, height: H }), g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(img, 0, 0, W, H);
+    const px = g.getImageData(0, 0, W, H).data;
+    const idx = new Int32Array(W * H).fill(-1), count = new Map();
+    for (let i = 0; i < W * H; i++) {
+      const r = px[4 * i], gg = px[4 * i + 1], b = px[4 * i + 2], a = px[4 * i + 3];
+      if (a < 128 || (r > 242 && gg > 242 && b > 242)) continue; // fundo
+      const q = ((r >> 3) << 10) | ((gg >> 3) << 5) | (b >> 3); idx[i] = q; count.set(q, (count.get(q) || 0) + 1);
+    }
+    if (!count.size) throw new Error("A imagem está vazia (só fundo branco ou transparente).");
+    const pal = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 16).map(([q]) => [(q >> 10) << 3 | 4, ((q >> 5) & 31) << 3 | 4, (q & 31) << 3 | 4]);
+    const near = new Map();
+    const pick = (q) => { if (near.has(q)) return near.get(q); const r = (q >> 10) << 3, gg = ((q >> 5) & 31) << 3, b = (q & 31) << 3;
+      let best = 0, bd = Infinity; pal.forEach((p, j) => { const d = (p[0] - r) ** 2 + (p[1] - gg) ** 2 + (p[2] - b) ** 2; if (d < bd) { bd = d; best = j; } }); near.set(q, best); return best; };
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (idx[y * W + x] >= 0) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, rects = [];
+    let open = new Map();
+    for (let y = y0; y <= y1; y++) {
+      const next = new Map();
+      for (let x = x0; x <= x1;) {
+        const q = idx[y * W + x]; if (q < 0) { x++; continue; }
+        const ci = pick(q); let e = x + 1; while (e <= x1 && idx[y * W + e] >= 0 && pick(idx[y * W + e]) === ci) e++;
+        const key = `${x}:${e}:${ci}`, r = open.get(key);
+        if (r) { r[4]++; next.set(key, r); } else { const nr = [ci, x - x0, y - y0, e - x, 1]; rects.push(nr); next.set(key, nr); }
+        x = e;
+      }
+      open = next;
+    }
+    if (rects.length > 50000) continue; // detalhado demais: tenta com menos pixels
+    const rgb = pal.map((p) => (p[0] << 16) | (p[1] << 8) | p[2]);
+    for (const r of rects) r[0] = rgb[r[0]];
+    return { w, h, rects, colors: pal.length, name: file.name, preview: c.toDataURL("image/png") };
+  }
+  throw new Error("Imagem detalhada demais para virar logo: use uma versão mais simples (poucas cores).");
+}
+$("fileImport").onchange = async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+  if (!S.doc) { alert("Abra antes o desenho de destino (ex.: o modelo padrão MODELO_ARAXA_A1)."); return; }
+  if (dirtyCount()) { alert("Salve as alterações antes de importar."); return; }
+  if (!confirm(`Importar o model de "${f.name}" para "${S.doc.filename}"?\n\nOs objetos entram nas mesmas coordenadas da origem. Blocos e layers com o mesmo nome ficam os deste desenho. Layouts da origem não vêm.\nO resultado é gravado numa cópia nova (_AAAAMMDD_HHMM); o original não muda.`)) return;
+  status(`Importando ${f.name}…`);
+  try {
+    const j = await api.importModel(f, $("fmt").value);
+    load({ ...j.drawing, session: S.doc.session, filename: S.doc.filename }, true);
+    status(`Importados ${j.imported} objetos de ${j.source}. Gravado ${j.file}.`);
+    log(`Model de ${j.source} importado (${j.imported} objetos). Confira nas folhas: duplo clique no viewport, VT e EV para enquadrar.`);
+  } catch (e) { status("Erro: " + e.message); alert(e.message); }
+};
+
 // ------------------------------------------------------------ duplicar layout
 /** menu do botão direito na aba do layout */
 function tabMenu(ev, name) {
@@ -958,7 +1101,7 @@ function duplicateLayout() {
 function setSpace(name) {
   const first = !S.views[name];
   endCmd(); S.space = name; S.vp = null; S.sel.clear(); S.measure = null; S.snap = null;
-  renderSpaces(); showProps(); updateSelInfo(); updateBadge();
+  renderSpaces(); renderStamp(); showProps(); updateSelInfo(); updateBadge();
   if (first) fit(); else draw();
 }
 function vpAt(sx, sy) {
@@ -1579,6 +1722,15 @@ const api = {
     const j = await apiJson(await fetch(`api/save/${S.doc.session}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
     download(`api/download/${S.doc.session}`, j.file); return j;
   },
+  async importModel(f, fmt) {
+    if (API.web) {
+      if (/\.dwg$/i.test(f.name) && !API.dwg) throw new Error("A versão web importa DXF. No AutoCAD: Salvar como → DXF.");
+      const j = JSON.parse(await eng("import", f.name, await f.arrayBuffer(), fmt)); downloadBlob(b64Blob(j.b64), j.file); return j;
+    }
+    const fd = new FormData(); fd.append("file", f);
+    const j = await apiJson(await fetch(`api/import/${S.doc.session}?format=${fmt}`, { method: "POST", body: fd }));
+    download(`api/download/${S.doc.session}`, j.file); return j;
+  },
   async plot(layout) {
     if (!API.web) { download(`api/plot/${S.doc.session}?layout=${encodeURIComponent(layout)}`, ""); return; }
     await svgToPdf(JSON.parse(await eng("plot", layout, true)));
@@ -1617,7 +1769,8 @@ async function startEngine() {
 // ------------------------------------------------------------ abrir / salvar
 function load(data, keepView) {
   const prevVp = S.vp && S.vp.handle, prevLayer = $("layer").value;
-  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = [];
+  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = []; S.logo = null;
+  for (const L of S.layouts) for (const f of L.fields || []) f.v0 = f.value;
   S.vpBase = new Map(S.layouts.flatMap((L) => L.viewports.map((vp) => [vp, JSON.stringify(vp.m)])));
   S.sel.clear(); S.newId = 1;
   S.baseline = new Map(S.model.filter((e) => e.editable).map((e) => [e.handle, snapshot(e)]));
@@ -1634,7 +1787,7 @@ function load(data, keepView) {
   const curName = keepView && prevLayer && S.knownLayers.has(prevLayer) ? prevLayer : data.current_layer;
   $("layer").add(new Option(curName, curName));
   for (const id of ["btnSave", "btnPlot", "extract"]) $(id).disabled = false;
-  rebuildIndex(); refreshLayers(); renderInfo(); renderSpaces(); updateDirty(); showProps(); updateSelInfo(); updateBadge(); endCmd();
+  rebuildIndex(); refreshLayers(); renderInfo(); renderSpaces(); renderStamp(); updateDirty(); showProps(); updateSelInfo(); updateBadge(); endCmd();
   if (!keepView) fit(); else draw();
 }
 function closeSession() { api.close(); }
@@ -1661,7 +1814,7 @@ async function save() {
     const j = await api.save({ ...ch, format: fmtSel });
     load({ ...j.drawing, session: S.doc.session, filename: S.doc.filename }, true);
     const st = j.stats;
-    status(`Salvo ${j.file} — ${st.update} editadas, ${st.add} novas, ${st.delete} apagadas, ${st.ops} operações${st.sheets ? `, ${st.sheets} layout(s) novo(s)` : ""}${st.views ? `, ${st.views} viewport(s) reenquadrado(s)` : ""}${st.skipped.length ? `, ${st.skipped.length} ignoradas` : ""}.`);
+    status(`Salvo ${j.file} — ${st.update} editadas, ${st.add} novas, ${st.delete} apagadas, ${st.ops} operações${st.sheets ? `, ${st.sheets} layout(s) novo(s)` : ""}${st.views ? `, ${st.views} viewport(s) reenquadrado(s)` : ""}${st.attribs ? `, ${st.attribs} campo(s) do carimbo` : ""}${st.logo ? ", logo do cliente" : ""}${st.skipped.length ? `, ${st.skipped.length} ignoradas` : ""}.`);
     if (st.skipped.length) log("Ignorados: " + st.skipped.join(", "));
   } catch (e) { status("Erro: " + e.message); alert(e.message); }
 }

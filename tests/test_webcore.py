@@ -62,3 +62,17 @@ def test_edicao_invalida_nao_altera_nada(tmp_path):
 def test_extensao_recusada():
     with pytest.raises(ValueError):
         webcore.open_bytes("x.pdf", b"%PDF")
+
+
+def test_importar_model_na_versao_web(tmp_path):
+    webcore.open_bytes("modelo.dxf", _dxf_bytes())
+    src = ezdxf.new("R2018")
+    src.layers.add("UNIFILAR", color=3)
+    src.modelspace().add_circle((50, 50), 5, dxfattribs={"layer": "UNIFILAR"})
+    s = io.StringIO()
+    src.write(s)
+    r = json.loads(webcore.import_model("unifilar.dxf", s.getvalue().encode("utf-8")))
+    assert r["imported"] == 1 and r["file"].startswith("modelo_")
+    doc = _reabrir(r["b64"], tmp_path)
+    assert len(doc.modelspace().query("CIRCLE")) == 1 and "UNIFILAR" in doc.layers
+    assert len(doc.modelspace().query("LINE")) == 1  # o que já estava continua

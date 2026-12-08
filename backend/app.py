@@ -107,7 +107,9 @@ class SaveRequest(BaseModel):
     ops: list[dict] = []
     layers: list[dict] = []
     sheets: list[dict] = []  # layouts novos: [{"from": "FL-01", "name": "FL-03"}]
-    views: list[dict] = []  # reenquadrar viewport: [{"layout", "h", "center", "height"}]
+    views: list[dict] = []
+    attribs: list[dict] = []  # campos do carimbo: [{"layout", "h", "tag", "value"}]
+    logo: dict | None = None  # logo do cliente vetorizado: {"w", "h", "rects": [[cor, x, y, w, h]]}  # reenquadrar viewport: [{"layout", "h", "center", "height"}]
     format: str = "dwg"  # dwg | dxf
 
 
@@ -137,6 +139,37 @@ def save(sid: str, req: SaveRequest):
         raise HTTPException(500, f"Falha ao gravar (nada foi alterado no desenho aberto): {exc}")
     s["last"] = s["state"] = out
     return {"file": out.name, "stats": stats, "drawing": data}
+
+
+@app.post("/api/import/{sid}")
+async def import_model(sid: str, file: UploadFile, format: str = "dwg"):
+    """Copia o model de outro DWG/DXF para o desenho aberto e grava a cópia <nome>_AAAAMMDD_HHMM."""
+    s = _session(sid)
+    name = re.sub(r"[<>:\"/\\|?*\x00-\x1f&']", "_", Path(file.filename or "origem.dwg").name).strip(" .") or "origem.dwg"
+    if Path(name).suffix.lower() not in (".dwg", ".dxf"):
+        raise HTTPException(400, "Envie um arquivo .dwg ou .dxf")
+    tmp = s["dir"] / f"_import_{uuid.uuid4().hex[:6]}{Path(name).suffix.lower()}"
+    with tmp.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+    try:
+        src = dwg_io.load(tmp)
+    except Exception as exc:
+        raise HTTPException(422, f"Falha ao abrir {name}: {exc}")
+    finally:
+        tmp.unlink(missing_ok=True)
+    out = s["dir"] / f"{Path(s['name']).stem}_{datetime.now():%Y%m%d_%H%M}{'.dxf' if format == 'dxf' else '.dwg'}"
+    try:
+        n = drawing.import_model(s["doc"], src)
+        dwg_io.save(s["doc"], out)
+        data = drawing.to_json(s["doc"])
+    except Exception as exc:
+        try:
+            s["doc"] = dwg_io.load(s["state"])
+        except Exception:
+            pass
+        raise HTTPException(500, f"Falha ao importar (nada foi alterado no desenho aberto): {exc}")
+    s["last"] = s["state"] = out
+    return {"file": out.name, "imported": n, "source": name, "drawing": data}
 
 
 @app.get("/api/download/{sid}")

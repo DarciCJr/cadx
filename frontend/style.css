@@ -63,3 +63,14 @@ table.types td:first-child, table.types th:first-child { text-align: left; }
   background: #2b323a; border: 1px solid #4a5560; border-radius: 6px; box-shadow: 0 6px 18px #0008; }
 #tabMenu button { text-align: left; border: 0; background: transparent; color: #dde; padding: 6px 10px; border-radius: 4px; }
 #tabMenu button:hover { background: #3a6ea5; color: #fff; }
+#stampBody h4 { margin: 12px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #8fa3b5; }
+#stampBody .stampHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#stampBody .field { display: grid; grid-template-columns: 92px 1fr 16px; gap: 6px; align-items: center; margin: 3px 0; font-size: 12px; }
+#stampBody .field > span:first-child { color: #aab; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#stampBody .field input:not([type]), #stampBody .field textarea { width: 100%; box-sizing: border-box; background: #1b2026; color: #e6e9ec;
+  border: 1px solid #3a434d; border-radius: 3px; padding: 3px 5px; font: inherit; resize: vertical; }
+#stampBody .field.changed input:not([type]), #stampBody .field.changed textarea { border-color: #f5c46b; }
+#stampBody .field .all { font-size: 11px; color: #8fa3b5; white-space: nowrap; }
+#stampBody .logoPrev { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 11px; }
+#stampBody .logoPrev img { max-width: 110px; max-height: 40px; background: #fff; padding: 2px; border-radius: 3px; }
+#stampBody .hint { font-size: 11px; margin: 6px 0 0; }

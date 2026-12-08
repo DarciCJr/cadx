@@ -57,7 +57,7 @@ def save(changes_json: str) -> str:
     doc = _S["doc"]
     changes = json.loads(changes_json)
     fmt = changes.pop("format", "dxf")
-    for k in ("update", "delete", "add", "ops", "layers", "sheets", "views"):
+    for k in ("update", "delete", "add", "ops", "layers", "sheets", "views", "attribs"):
         changes.setdefault(k, [])
     drawing.validate(doc, changes)  # ChangeError: nada aplicado
     ext = ".dwg" if fmt == "dwg" and dwg_io.dwg_available() else ".dxf"
@@ -75,6 +75,36 @@ def save(changes_json: str) -> str:
     _S["state"] = out
     data.update(session="web", filename=_S["name"])
     return json.dumps({"file": out.name, "stats": stats, "drawing": data,
+                       "b64": base64.b64encode(out.read_bytes()).decode("ascii")},
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+def import_model(name: str, data: bytes, fmt: str = "dxf") -> str:
+    """Copia o model de outro DXF para o desenho aberto; grava cópia <nome>_AAAAMMDD_HHMM (base64)."""
+    name = _clean_name(name)
+    if Path(name).suffix.lower() not in (".dwg", ".dxf"):
+        raise ValueError("Envie um arquivo .dwg ou .dxf")
+    tmp = _S["dir"] / f"_import{Path(name).suffix.lower()}"
+    tmp.write_bytes(bytes(data))
+    try:
+        src = dwg_io.load(tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+    ext = ".dwg" if fmt == "dwg" and dwg_io.dwg_available() else ".dxf"
+    out = _S["dir"] / f"{Path(_S['name']).stem}_{_stamp()}{ext}"
+    try:
+        n = drawing.import_model(_S["doc"], src)
+        dwg_io.save(_S["doc"], out)
+        res = drawing.to_json(_S["doc"])
+    except Exception:
+        try:
+            _S["doc"] = dwg_io.load(_S["state"])
+        except Exception:
+            pass
+        raise
+    _S["state"] = out
+    res.update(session="web", filename=_S["name"])
+    return json.dumps({"file": out.name, "imported": n, "source": name, "drawing": res,
                        "b64": base64.b64encode(out.read_bytes()).decode("ascii")},
                       ensure_ascii=False, separators=(",", ":"))
 

@@ -62,6 +62,7 @@ selecionado move a seleção. Pan: botão do meio ou `Alt`+arrastar.
 | Ver | roda · `+`/`−` · setas · `Z` ⏎ ou duplo clique no botão do meio = extensão · *Fundo* `B` · Localizar `Ctrl+F` · Medir `DI` |
 | Layers | aba *Layers*: liga/desliga; clique no nome = layer atual; *Novo* ou `LN` cria layer (nome + cor ACI); painel *Propriedades* troca o layer da seleção |
 | Layouts | abas *Model / Layout…*; duplo clique num viewport = MSPACE (edita o model por ali); `PS` volta; viewport **travado** (como no template Araxá): zoom e pan movem a folha e a escala fica; `VT` destrava para reenquadrar (zoom/pan) e `EV` define a escala 1:N; ao salvar o enquadramento é gravado e o viewport volta travado. *⧉ Duplicar layout* ou `DL` (com a aba do layout aberta) cria uma folha nova copiando a atual |
+| Carimbo e logo | aba *Carimbo* (com uma folha aberta): campos do carimbo, revisões e rótulos de vista; ☑ = mesmo valor em todas as folhas. *Logo do cliente…*: PNG/JPG vira desenho (hachuras) no bloco `LOGO_CLIENTE`, em todas as folhas. *Importar model*: copia o model de outro DWG/DXF |
 | Saída | *Salvar* `Ctrl+S` (DWG/DXF) · *PDF* `PLOT` (espaço atual, escala do layout) · *CSV* (atributos, blocos, textos, layers) · *PNG* · *SVG* |
 
 O DWG é gravado na **mesma versão** do arquivo de origem.
@@ -76,6 +77,19 @@ Proteções: layout novo é sempre cópia de um existente (folha, carimbo, viewp
 nome repetido ou com caractere proibido (`< > / \ " : ; ? * | , = `` ` ``) é recusado na hora; a folha nova fica marcada
 com `*` até salvar e `Ctrl+Z` a desfaz; layouts existentes não são apagados nem renomeados pelo CADX; o servidor confere
 o pedido inteiro antes de gravar (tudo ou nada) e grava sempre uma cópia `_AAAAMMDD_HHMM`.
+
+**Projeto novo no padrão Araxá (modelo padrão):**
+1. *Abrir* `modelos/MODELO_ARAXA_A1.dwg` (ou `.dxf` na web), na pasta de documentos do OneDrive: capa (01) + folha (02) A1,
+   carimbo com textos-guia, tabela de revisões, legenda/notas/codificação padrão, biblioteca de blocos do unifilar e o
+   espaço do logo do cliente. Nunca é alterado: cada gravação gera `MODELO_ARAXA_A1_AAAAMMDD_HHMM`.
+2. *Importar model* → o DWG/DXF com o desenho (ex.: o unifilar de outro projeto). Só o model vem; layouts não.
+3. Aba *Carimbo*: preencher projeto, endereço, Nº Araxá, data, elaborado/verificado/aprovado (☑ todas as folhas);
+   título e folha nº por folha (desmarque o ☑). *Logo do cliente…* → PNG/JPG do cliente.
+4. Mais folhas: botão direito na aba 02 → *Duplicar*. Em cada folha: duplo clique no viewport → `VT` → `EV` → pan.
+5. *Salvar*. Para outro cliente, repetir a partir do modelo (ou trocar só logo e campos num projeto existente).
+
+O modelo é gerado de um desenho entregue: `python tools/gerar_modelo_padrao.py <exemplo> <pasta>` (atual: a partir do
+`8656-BS-000-E0-DI-0001-00`). Mudou o padrão da empresa? Gere de novo a partir de um desenho no padrão novo.
 
 Documento de teste: `CADX_TESTE_ARAXA.dwg/.dxf` na pasta de documentos do OneDrive (gerado por
 `python tools/gerar_documento_teste.py <dwg no template> <pasta>`).
@@ -99,6 +113,8 @@ tests/      test_api.py, test_validacao.py, test_webcore.py  ponta a ponta + um 
 tools/      validar_lote.py  bateria em lote: abre, salva sem editar e compara estrutura (CSV)
             gerar_documento_teste.py  documento de teste no template Araxá (carimbo, A1, 2 folhas) a partir de um DWG real,
                              sem dado do projeto de origem
+            gerar_modelo_padrao.py  MODELO_ARAXA_A1 (capa + folha, carimbo com textos-guia, blocos, espaço do logo)
+                             a partir de um desenho entregue no padrão
             build_web.py     monta a versão web estática (dist/)
 ```
 
@@ -135,6 +151,11 @@ Só `backend/dwg_io.py` muda.
   transformação, cópia, apagar e trocar layer. No papel (layout) não se desenha: dá para ver, medir, plotar,
   duplicar o layout e reenquadrar viewport.
 - Aparar/Estender só em LINE; Offset em linha, círculo, arco e polilinha sem arcos.
+- Logo do cliente: o fundo branco/transparente sai; logo branco sobre fundo colorido precisa de versão com fundo.
+  Até 16 cores; imagem muito detalhada é reduzida. O logo aparece na tela depois de salvar.
+- Importar model grava na hora uma cópia nova (não entra no `Ctrl+Z`): para desfazer, reabra a gravação anterior.
+- Os quadros OLE (logos/tabelas colados no AutoCAD) chegam vazios quando o desenho vem em DXF; o logo Araxá do
+  carimbo é um deles.
 - Reenquadrar viewport não entra no `Ctrl+Z` (para voltar, `EV` com a escala anterior, ou feche sem salvar) e não vale
   para viewport girado ou em 3D. Na cópia do layout, campos (FIELD) dos atributos viram texto fixo.
 - MTEXT quebra as linhas pela largura do quadro medindo em Arial: a quebra pode cair numa palavra diferente da do AutoCAD.

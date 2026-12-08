@@ -19,6 +19,7 @@
       <option value="">CSV…</option><option value="attribs">Atributos de blocos</option><option value="blocks">Contagem de blocos</option>
       <option value="texts">Textos</option><option value="layers">Layers</option>
     </select>
+    <label class="btn" id="btnImport" title="Copiar o model de outro DWG/DXF para este desenho (ex.: puxar o unifilar para o modelo padrão). Grava uma cópia nova.">Importar model<input id="fileImport" type="file" accept=".dwg,.dxf" hidden></label>
     <button id="btnPng" title="Exportar a vista como PNG (2× a tela)">PNG</button>
     <button id="btnSvg" title="Exportar a vista como SVG (layers visíveis)">SVG</button>
   </div>
@@ -66,6 +67,7 @@
     <nav id="tabs">
       <button data-tab="props" class="tab active">Propriedades</button>
       <button data-tab="layers" class="tab">Layers</button>
+      <button data-tab="stamp" class="tab" title="Dados do carimbo e logo do cliente da folha aberta">Carimbo</button>
       <button data-tab="info" class="tab">Arquivo</button>
     </nav>
     <section id="tab-props" class="pane">
@@ -75,6 +77,10 @@
       <div class="row2"><button id="layAll">Todos</button><button id="layNone">Nenhum</button><button id="layNew">Novo layer</button></div>
       <p class="muted small">Clique no nome = layer atual · caixa = liga/desliga na tela</p>
       <div id="layerList" class="muted">Nenhum arquivo aberto.</div>
+    </section>
+    <section id="tab-stamp" class="pane" hidden>
+      <div id="stampBody" class="muted">Nenhum arquivo aberto.</div>
+      <input id="fileLogo" type="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" hidden>
     </section>
     <section id="tab-info" class="pane" hidden>
       <div id="fileInfo" class="muted">Nenhum arquivo aberto.</div>

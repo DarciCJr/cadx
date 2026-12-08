@@ -41,6 +41,7 @@ const FN = {
   status: () => ready,
   open: async (name, buf) => { const data = py.toPy(new Uint8Array(buf)); try { return wc.open_bytes(name, data); } finally { data.destroy(); } },
   save: async (json) => wc.save(json),
+  import: async (name, buf, fmt) => { const data = py.toPy(new Uint8Array(buf)); try { return wc.import_model(name, data, fmt); } finally { data.destroy(); } },
   plot: async (layout, mono) => { await plotSetup(); return wc.plot_svg(layout, mono); },
   extract: async (kind) => wc.extract(kind),
   close: async () => { wc.close(); return null; },

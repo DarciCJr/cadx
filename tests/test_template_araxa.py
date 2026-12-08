@@ -159,3 +159,16 @@ def test_viewport_girado_nao_e_reenquadrado(doc):
     vp.dxf.view_twist_angle = 30
     with pytest.raises(drawing.ChangeError, match="girado"):
         drawing.validate(doc, {"views": [{"layout": "FL-01", "h": vp.dxf.handle, "center": [0, 0], "height": 10}]})
+
+
+def test_viewport_com_status_zero_de_layout_nao_aberto_aparece(doc):
+    # AutoCAD grava status 0 / id 0 nos viewports dos layouts que não estavam abertos ao salvar
+    for v in doc.layouts.get("FL-01").viewports():
+        v.dxf.status, v.dxf.id = 0, 0
+    L = _layout(drawing.to_json(doc))
+    assert len(L["viewports"]) == 1 and L["viewports"][0]["locked"] is True
+    off = doc.layouts.get("FL-01").add_viewport(center=(100, 100), size=(50, 50), view_center_point=(0, 0), view_height=50)
+    for v in doc.layouts.get("FL-01").viewports():
+        v.dxf.status, v.dxf.id = 0, 0
+    off.dxf.flags = drawing.VP_OFF  # desligado de verdade continua fora
+    assert len(_layout(drawing.to_json(doc))["viewports"]) == 1

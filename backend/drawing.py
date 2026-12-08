@@ -26,7 +26,7 @@ from ezdxf import colors
 from ezdxf import path as ezpath
 from ezdxf.document import Drawing
 from ezdxf.entities import DXFGraphic
-from ezdxf.math import Matrix44, Vec3
+from ezdxf.math import Matrix44, Vec2, Vec3
 from ezdxf.render import hatching
 
 logging.getLogger("ezdxf").setLevel(logging.ERROR)  # avisos de cópia de entidades virtuais
@@ -293,7 +293,7 @@ def _one(e, ctx: _Ctx, out: list, editable: bool, parent: dict | None, depth: in
         if t == "ATTRIB" and e.is_invisible:
             return
         if t == "ATTRIB":
-            base.update(type="TEXT", editable=False)
+            base.update(type="TEXT", editable=False, tag=e.dxf.tag)
         out.append(_text_dict(e, base))
     elif t == "POINT":
         base.update(p=_xy(e.dxf.location), editable=False)
@@ -383,6 +383,49 @@ def _viewport(vp) -> dict | None:
     }
 
 
+LOGO_BLOCK = "LOGO_CLIENTE"  # espaço do logo do cliente no modelo padrão (moldura no layer Defpoints)
+
+
+def _attr_visible(a) -> bool:
+    return not a.is_invisible and not a.dxf.get("invisible", 0)
+
+
+def _attr_value(a) -> str:
+    if a.has_embedded_mtext_entity:
+        return a.virtual_mtext_entity().plain_text(split=False)
+    return a.dxf.text
+
+
+def _fields(layout) -> list[dict]:
+    """Atributos visíveis dos blocos do papel (carimbo, linhas de revisão, rótulos), para o painel Carimbo.
+
+    kind "carimbo" = o bloco com mais atributos visíveis; os demais pelo nome do bloco, com `row` contando
+    de cima para baixo (linha 0 da tabela de revisões é a de cima). kind+row+tag casa o campo entre as folhas.
+    """
+    ins = [e for e in layout.query("INSERT") if e.attribs and not e.dxf.get("invisible", 0)]
+    if not ins:
+        return []
+    main = max(ins, key=lambda e: sum(1 for a in e.attribs if _attr_visible(a)))
+    ins.sort(key=lambda e: (e is not main, e.dxf.name, -e.dxf.insert.y, e.dxf.insert.x))
+    rows: Counter = Counter()
+    out = []
+    for e in ins:
+        vis = [a for a in e.attribs if _attr_visible(a)]
+        if not vis:
+            continue
+        kind = "carimbo" if e is main else e.dxf.name
+        row = rows[kind]
+        rows[kind] += 1
+        for a in vis:
+            out.append({"h": e.dxf.handle, "kind": kind, "row": row, "tag": a.dxf.tag,
+                        "value": _attr_value(a), "multi": a.has_embedded_mtext_entity})
+    return out
+
+
+def _has_logo(layout) -> bool:
+    return any(e.dxf.name == LOGO_BLOCK for e in layout.query("INSERT"))
+
+
 def _layouts(doc: Drawing, ctx: _Ctx) -> list[dict]:
     out = []
     for name in doc.layouts.names_in_taborder():
@@ -403,7 +446,8 @@ def _layouts(doc: Drawing, ctx: _Ctx) -> list[dict]:
             _walk(layout, ctx, ents, False, None, 0)
             for e in ents:
                 e["editable"] = False
-            out.append({"name": name, "sheet": _sheet(layout), "viewports": vps, "entities": ents})
+            out.append({"name": name, "sheet": _sheet(layout), "viewports": vps, "entities": ents,
+                        "fields": _fields(layout), "logo": _has_logo(layout)})
         except Exception:
             ctx.failed["LAYOUT"] += 1
     return out
@@ -425,7 +469,31 @@ def _type_table(doc: Drawing, ctx: _Ctx) -> list[dict]:
     return rows
 
 
+VP_OFF = 0x20000  # flag "viewport desligado" (o status só vale para o layout que estava aberto)
+
+
+def fix_viewport_status(doc: Drawing) -> int:
+    """Layout que não estava aberto ao salvar vem do AutoCAD com status 0 e id 0 em todos os viewports;
+    o ezdxf (e a plotagem) leem isso como "desligado" e a folha sai sem desenho. Renumera: o 1º viewport
+    (a própria folha) fica 1, os outros 2, 3…; desligado de verdade (flag VP_OFF) fica 0. Devolve os layouts acertados."""
+    n = 0
+    for name in doc.layouts.names():
+        if name.lower() == "model":
+            continue
+        vps = doc.layouts.get(name).viewports()
+        if not vps or any(v.dxf.get("status", 0) > 0 for v in vps):
+            continue
+        k = 0
+        for v in vps:
+            k += 1
+            v.dxf.id = k
+            v.dxf.status = 0 if (k > 1 and v.dxf.get("flags", 0) & VP_OFF) else k
+        n += 1
+    return n
+
+
 def to_json(doc: Drawing) -> dict[str, Any]:
+    fix_viewport_status(doc)
     msp = doc.modelspace()
     layers = _layer_info(doc)
     ext_min = doc.header.get("$EXTMIN", (0, 0, 0))
@@ -602,6 +670,140 @@ def duplicate_layout(doc: Drawing, src: str, name: str) -> tuple[int, dict[str, 
     return failed, hmap
 
 
+def _origin(layout: str, sheets) -> str:
+    """Layout criado na mesma gravação → layout de origem (a tela usa os handles do original)."""
+    origin = {op["name"].strip().lower(): op["from"] for op in sheets}
+    seen = set()
+    while layout.strip().lower() in origin and layout not in seen:
+        seen.add(layout)
+        layout = origin[layout.strip().lower()]
+    return layout
+
+
+def _map_handle(layout: str, h: str, hmaps: dict) -> str:
+    """Handle do original → handle na cópia (segue cópia de cópia)."""
+    chain = []
+    while layout.strip().lower() in hmaps:
+        src, hm = hmaps[layout.strip().lower()]
+        chain.append(hm)
+        layout = src
+    for hm in reversed(chain):
+        h = hm.get(h, h)
+    return h
+
+
+def _insert_in(doc: Drawing, layout_name: str, h: str):
+    try:
+        L = doc.layouts.get(layout_name)
+    except Exception:
+        return None
+    if L.is_modelspace:
+        return None
+    return next((e for e in L.query("INSERT") if e.dxf.handle == h), None)
+
+
+MAX_ATTR = 5000
+
+
+def _validate_attribs(doc: Drawing, attribs, sheets) -> None:
+    if not isinstance(attribs, list):
+        raise ChangeError("attribs: formato inválido")
+    for i, d in enumerate(attribs):
+        what = f"campo {i}"
+        if not isinstance(d, dict) or not all(isinstance(d.get(k), str) for k in ("layout", "h", "tag", "value")):
+            raise ChangeError(f"{what}: formato inválido")
+        if len(d["value"]) > MAX_ATTR or any(ord(c) < 32 and c != "\n" for c in d["value"]):
+            raise ChangeError(f"{what} ({d['tag']}): texto longo demais ou com caractere de controle")
+        ins = _insert_in(doc, _origin(d["layout"], sheets), d["h"])
+        if ins is None or not any(a.dxf.tag == d["tag"] for a in ins.attribs):
+            raise ChangeError(f"{what}: atributo {d['tag']!r} não encontrado no layout {d['layout']!r}")
+
+
+def set_attrib(a, value: str) -> None:
+    """Troca o valor de um ATTRIB, inclusive o de várias linhas (MTEXT embutido)."""
+    if a.has_embedded_mtext_entity:
+        mt = a.virtual_mtext_entity()
+        mt.text = value.replace("\n", "\\P")
+        a.embed_mtext(mt)
+        a.dxf.text = value.replace("\n", " ")
+    else:
+        a.dxf.text = value.replace("\n", " ")
+
+
+MAX_LOGO_RECTS = 60000
+
+
+def _logo_frame(doc: Drawing):
+    """Moldura (LWPOLYLINE no Defpoints) do bloco LOGO_CLIENTE: define a área do logo."""
+    if LOGO_BLOCK not in doc.blocks:
+        return None, None
+    blk = doc.blocks.get(LOGO_BLOCK)
+    fr = next((e for e in blk if e.dxftype() == "LWPOLYLINE" and e.dxf.layer.lower() == "defpoints"), None)
+    return blk, fr
+
+
+def _validate_logo(doc: Drawing, logo) -> None:
+    if logo is None:
+        return
+    blk, fr = _logo_frame(doc)
+    if fr is None:
+        raise ChangeError("este desenho não tem o espaço do logo (bloco LOGO_CLIENTE): use o modelo padrão")
+    if not isinstance(logo, dict):
+        raise ChangeError("logo: formato inválido")
+    w, h, rects = logo.get("w"), logo.get("h"), logo.get("rects")
+    if not (isinstance(w, int) and isinstance(h, int) and 0 < w <= 2000 and 0 < h <= 2000):
+        raise ChangeError("logo: tamanho inválido")
+    if not isinstance(rects, list) or not 0 < len(rects) <= MAX_LOGO_RECTS:
+        raise ChangeError("logo: imagem vazia ou detalhada demais")
+    for r in rects:
+        if not (isinstance(r, list) and len(r) == 5 and all(isinstance(v, int) and not isinstance(v, bool) for v in r)):
+            raise ChangeError("logo: retângulo inválido")
+        c, x, y, rw, rh = r
+        if not (0 <= c <= 0xFFFFFF and 0 <= x and 0 <= y and rw > 0 and rh > 0 and x + rw <= w and y + rh <= h):
+            raise ChangeError("logo: retângulo fora da imagem")
+
+
+def set_logo(doc: Drawing, logo: dict) -> int:
+    """Redefine o bloco LOGO_CLIENTE: a imagem vira hachuras sólidas (uma por cor), centrada na moldura.
+
+    Fica dentro do arquivo (sem imagem externa) e troca em todas as folhas de uma vez.
+    """
+    from ezdxf import colors as zcolors
+
+    blk, fr = _logo_frame(doc)
+    pts = [Vec2(p[:2]) for p in fr.get_points()]
+    x0, y0 = min(p.x for p in pts), min(p.y for p in pts)
+    fw, fh = max(p.x for p in pts) - x0, max(p.y for p in pts) - y0
+    for e in [e for e in blk if e is not fr]:
+        blk.delete_entity(e)
+    w, h = logo["w"], logo["h"]
+    k = 0.92 * min(fw / w, fh / h)  # pequena folga dentro da moldura
+    ox, oy = x0 + (fw - k * w) / 2, y0 + (fh - k * h) / 2
+    by_color: dict[int, list] = {}
+    for c, x, y, rw, rh in logo["rects"]:
+        by_color.setdefault(c, []).append((x, y, rw, rh))
+    n = 0
+    for c, rs in by_color.items():
+        for i in range(0, len(rs), 3000):  # hachura com milhares de contornos: divide em partes
+            hatch = blk.add_hatch(dxfattribs={"layer": "0"})
+            hatch.set_solid_fill(color=7, rgb=zcolors.int2rgb(c))
+            for x, y, rw, rh in rs[i:i + 3000]:
+                ax, ay = ox + k * x, oy + k * (h - y - rh)  # imagem: y para baixo
+                hatch.paths.add_polyline_path([(ax, ay), (ax + k * rw, ay), (ax + k * rw, ay + k * rh), (ax, ay + k * rh)],
+                                              is_closed=True)
+            n += 1
+    return n
+
+
+def import_model(doc: Drawing, src: Drawing) -> int:
+    """Copia o model de `src` para `doc` (com blocos, layers, estilos). Nomes que já existem ficam os do destino."""
+    from ezdxf import xref
+
+    before = len(doc.modelspace())
+    xref.load_modelspace(src, doc)
+    return len(doc.modelspace()) - before
+
+
 def _vp_in(doc: Drawing, layout_name: str, h: str):
     try:
         L = doc.layouts.get(layout_name)
@@ -652,6 +854,8 @@ def validate(doc: Drawing, changes: dict) -> None:
     """Confere o pedido inteiro antes de aplicar qualquer coisa; levanta ChangeError."""
     _validate_sheets(doc, changes.get("sheets") or [])
     _validate_views(doc, changes.get("views") or [], changes.get("sheets") or [])
+    _validate_attribs(doc, changes.get("attribs") or [], changes.get("sheets") or [])
+    _validate_logo(doc, changes.get("logo"))
     layer_names = {l.dxf.name for l in doc.layers}
     for i, ly in enumerate(changes.get("layers") or []):
         name = ly.get("name") if isinstance(ly, dict) else None
@@ -836,17 +1040,24 @@ def apply_changes(doc: Drawing, changes: dict) -> dict:
         if bad:
             stats["skipped"].append(f"layout {name}: {bad} objeto(s) do papel não copiado(s)")
     for v in changes.get("views") or []:
-        lay, h, chain = v["layout"].strip(), v["h"], []
-        while lay.lower() in hmaps:  # cópia de cópia: segue a corrente de handles
-            chain.append(hmaps[lay.lower()][1]); lay = hmaps[lay.lower()][0]
-        for hm in reversed(chain):
-            h = hm.get(h, h)
-        vp = _vp_in(doc, v["layout"].strip(), h)
+        vp = _vp_in(doc, v["layout"].strip(), _map_handle(v["layout"], v["h"], hmaps))
         if vp is None:
             stats["skipped"].append(f"viewport {v['h']} em {v['layout']}")
             continue
         set_viewport_view(vp, v["center"], v["height"])
         stats["views"] += 1
+    stats["attribs"] = 0
+    for d in changes.get("attribs") or []:
+        ins = _insert_in(doc, d["layout"].strip(), _map_handle(d["layout"], d["h"], hmaps))
+        a = ins and next((a for a in ins.attribs if a.dxf.tag == d["tag"]), None)
+        if a is None:
+            stats["skipped"].append(f"campo {d['tag']} em {d['layout']}")
+            continue
+        set_attrib(a, d["value"])
+        stats["attribs"] += 1
+    if changes.get("logo"):
+        set_logo(doc, changes["logo"])
+        stats["logo"] = 1
     for ly in changes.get("layers") or []:
         if ly["name"] not in doc.layers:
             doc.layers.add(ly["name"], color=ly.get("color", 7))
