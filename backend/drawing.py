@@ -749,11 +749,11 @@ def set_attrib(a, value: str) -> None:
 MAX_LOGO_RECTS = 60000
 
 
-def _logo_frame(doc: Drawing):
-    """Moldura (LWPOLYLINE no Defpoints) do bloco LOGO_CLIENTE: define a área do logo."""
-    if LOGO_BLOCK not in doc.blocks:
+def _logo_frame(doc: Drawing, block: str = LOGO_BLOCK):
+    """Moldura (LWPOLYLINE no Defpoints) do bloco do logo: define a área do logo."""
+    if block not in doc.blocks:
         return None, None
-    blk = doc.blocks.get(LOGO_BLOCK)
+    blk = doc.blocks.get(block)
     fr = next((e for e in blk if e.dxftype() == "LWPOLYLINE" and e.dxf.layer.lower() == "defpoints"), None)
     return blk, fr
 
@@ -779,14 +779,14 @@ def _validate_logo(doc: Drawing, logo) -> None:
             raise ChangeError("logo: retângulo fora da imagem")
 
 
-def set_logo(doc: Drawing, logo: dict) -> int:
+def set_logo(doc: Drawing, logo: dict, block: str = LOGO_BLOCK) -> int:
     """Redefine o bloco LOGO_CLIENTE: a imagem vira hachuras sólidas (uma por cor), centrada na moldura.
 
     Fica dentro do arquivo (sem imagem externa) e troca em todas as folhas de uma vez.
     """
     from ezdxf import colors as zcolors
 
-    blk, fr = _logo_frame(doc)
+    blk, fr = _logo_frame(doc, block)
     pts = [Vec2(p[:2]) for p in fr.get_points()]
     x0, y0 = min(p.x for p in pts), min(p.y for p in pts)
     fw, fh = max(p.x for p in pts) - x0, max(p.y for p in pts) - y0

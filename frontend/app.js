@@ -994,6 +994,25 @@ $("fileLogo").onchange = async (ev) => {
     status(`Logo ${f.name} pronto: ${lg.w}×${lg.h} px, ${lg.colors} cores. Salve para gravar em todas as folhas.`);
   } catch (e) { status("Erro: " + e.message); alert(e.message); }
 };
+/** k cores que cobrem a imagem: k-means ponderado pela contagem, começando pela mais comum e depois pela mais
+ * distante das já escolhidas (um degradê colorido pequeno não some entre os cinzas das bordas). Igual a tools/gerar_modelo_padrao.py */
+function palette(count, k) {
+  const cols = [...count.entries()].map(([q, n]) => [((q >> 10) << 3) + 4, (((q >> 5) & 31) << 3) + 4, ((q & 31) << 3) + 4, n]);
+  const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  let cen = [cols.reduce((a, b) => (b[3] > a[3] ? b : a)).slice(0, 3)];
+  while (cen.length < Math.min(k, cols.length)) {
+    let far = null, fd = -1;
+    for (const c of cols) { const d = Math.min(...cen.map((m) => d2(c, m))) * c[3] ** 0.25; if (d > fd) { fd = d; far = c; } }
+    if (Math.min(...cen.map((m) => d2(far, m))) < 1) break;
+    cen.push(far.slice(0, 3));
+  }
+  for (let it = 0; it < 8; it++) {
+    const acc = cen.map(() => [0, 0, 0, 0]);
+    for (const c of cols) { let j = 0, bd = Infinity; cen.forEach((m, i) => { const d = d2(c, m); if (d < bd) { bd = d; j = i; } }); const a = acc[j]; a[0] += c[0] * c[3]; a[1] += c[1] * c[3]; a[2] += c[2] * c[3]; a[3] += c[3]; }
+    cen = acc.map((a, i) => (a[3] ? [Math.round(a[0] / a[3]), Math.round(a[1] / a[3]), Math.round(a[2] / a[3])] : cen[i]));
+  }
+  return cen;
+}
 /** imagem → retângulos de cor (pixels agrupados), sem fundo branco/transparente; vira hachura no servidor */
 async function vectorizeLogo(file) {
   const img = await createImageBitmap(file).catch(() => { throw new Error("Imagem não reconhecida: use PNG ou JPG."); });
@@ -1010,7 +1029,7 @@ async function vectorizeLogo(file) {
       const q = ((r >> 3) << 10) | ((gg >> 3) << 5) | (b >> 3); idx[i] = q; count.set(q, (count.get(q) || 0) + 1);
     }
     if (!count.size) throw new Error("A imagem está vazia (só fundo branco ou transparente).");
-    const pal = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 16).map(([q]) => [(q >> 10) << 3 | 4, ((q >> 5) & 31) << 3 | 4, (q & 31) << 3 | 4]);
+    const pal = palette(count, 16);
     const near = new Map();
     const pick = (q) => { if (near.has(q)) return near.get(q); const r = (q >> 10) << 3, gg = ((q >> 5) & 31) << 3, b = (q & 31) << 3;
       let best = 0, bd = Infinity; pal.forEach((p, j) => { const d = (p[0] - r) ** 2 + (p[1] - gg) ** 2 + (p[2] - b) ** 2; if (d < bd) { bd = d; best = j; } }); near.set(q, best); return best; };

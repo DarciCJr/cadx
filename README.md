@@ -80,16 +80,16 @@ o pedido inteiro antes de gravar (tudo ou nada) e grava sempre uma cópia `_AAAA
 
 **Projeto novo no padrão Araxá (modelo padrão):**
 1. *Abrir* `modelos/MODELO_ARAXA_A1.dwg` (ou `.dxf` na web), na pasta de documentos do OneDrive: capa (01) + folha (02) A1,
-   carimbo com textos-guia, tabela de revisões, legenda/notas/codificação padrão, biblioteca de blocos do unifilar e o
-   espaço do logo do cliente. Nunca é alterado: cada gravação gera `MODELO_ARAXA_A1_AAAAMMDD_HHMM`.
+   carimbo com textos-guia, logo Araxá (bloco `LOGO_ARAXA`, desenho), tabela de revisões, legenda/notas/codificação
+   padrão, biblioteca de blocos do unifilar e o espaço do logo do cliente. Nunca é alterado: cada gravação gera `MODELO_ARAXA_A1_AAAAMMDD_HHMM`.
 2. *Importar model* → o DWG/DXF com o desenho (ex.: o unifilar de outro projeto). Só o model vem; layouts não.
 3. Aba *Carimbo*: preencher projeto, endereço, Nº Araxá, data, elaborado/verificado/aprovado (☑ todas as folhas);
    título e folha nº por folha (desmarque o ☑). *Logo do cliente…* → PNG/JPG do cliente.
 4. Mais folhas: botão direito na aba 02 → *Duplicar*. Em cada folha: duplo clique no viewport → `VT` → `EV` → pan.
 5. *Salvar*. Para outro cliente, repetir a partir do modelo (ou trocar só logo e campos num projeto existente).
 
-O modelo é gerado de um desenho entregue: `python tools/gerar_modelo_padrao.py <exemplo> <pasta>` (atual: a partir do
-`8656-BS-000-E0-DI-0001-00`). Mudou o padrão da empresa? Gere de novo a partir de um desenho no padrão novo.
+O modelo é gerado de um desenho entregue: `python tools/gerar_modelo_padrao.py <exemplo> <pasta> [--logo-araxa <png>]`
+(atual: a partir do `8656-BS-000-E0-DI-0001-00` e do `modelos/logo ara.png`). Mudou o padrão da empresa? Gere de novo a partir de um desenho no padrão novo.
 
 Documento de teste: `CADX_TESTE_ARAXA.dwg/.dxf` na pasta de documentos do OneDrive (gerado por
 `python tools/gerar_documento_teste.py <dwg no template> <pasta>`).
@@ -154,8 +154,10 @@ Só `backend/dwg_io.py` muda.
 - Logo do cliente: o fundo branco/transparente sai; logo branco sobre fundo colorido precisa de versão com fundo.
   Até 16 cores; imagem muito detalhada é reduzida. O logo aparece na tela depois de salvar.
 - Importar model grava na hora uma cópia nova (não entra no `Ctrl+Z`): para desfazer, reabra a gravação anterior.
-- Os quadros OLE (logos/tabelas colados no AutoCAD) chegam vazios quando o desenho vem em DXF; o logo Araxá do
-  carimbo é um deles.
+- Os quadros OLE (logos/tabelas colados no AutoCAD) chegam vazios quando o desenho vem em DXF; por isso o modelo
+  padrão traz o logo Araxá como desenho (`LOGO_ARAXA`).
+- PDF como o CAD: layers "não plotar" (Defpoints, avisos da folha) não saem; monocromático deixa tudo preto, menos
+  os blocos `LOGO_*`, que saem coloridos. Cinza de penas (ex.: cor 9) sai preto.
 - Reenquadrar viewport não entra no `Ctrl+Z` (para voltar, `EV` com a escala anterior, ou feche sem salvar) e não vale
   para viewport girado ou em 3D. Na cópia do layout, campos (FIELD) dos atributos viram texto fixo.
 - MTEXT quebra as linhas pela largura do quadro medindo em Arial: a quebra pode cair numa palavra diferente da do AutoCAD.

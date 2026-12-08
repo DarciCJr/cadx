@@ -145,3 +145,20 @@ def test_importar_model_traz_entidades_blocos_e_layers(doc):
     assert "ELE-CABO" in doc.layers and "DISJUNTOR" in doc.blocks
     assert {e.dxftype() for e in doc.modelspace()} == {"LINE", "INSERT"}
     assert sorted(doc.layouts.names()) == antes  # layouts do destino intactos (os da origem não vêm)
+
+
+def test_pdf_nao_plota_layer_nao_plotavel_e_mantem_logo_colorido(doc):
+    from types import SimpleNamespace
+    from backend import plot
+
+    doc.layers.add("AVISO").dxf.plot = 0
+    rule = plot._plot_rules(doc, mono=True)
+    ins = doc.layouts.get("01").query("INSERT")[0]
+    for layer, in_logo, visible, black in [("AVISO", False, False, None), ("Defpoints", False, False, None),
+                                           ("0", False, True, True), ("0", True, True, False)]:
+        e = SimpleNamespace(source_block_reference=SimpleNamespace(dxf=SimpleNamespace(name=drawing.LOGO_BLOCK), source_block_reference=None) if in_logo else None)
+        pr = SimpleNamespace(layer=layer, is_visible=True, color="#ff0000")
+        rule(e, pr)
+        assert pr.is_visible is visible
+        if visible:
+            assert (pr.color == "#000000") is black
