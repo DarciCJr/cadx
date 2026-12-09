@@ -85,7 +85,11 @@ o pedido inteiro antes de gravar (tudo ou nada) e grava sempre uma cópia `_AAAA
 2. *Importar model* → o DWG/DXF com o desenho (ex.: o unifilar de outro projeto). Só o model vem; layouts não.
 3. Aba *Carimbo*: preencher projeto, endereço, Nº Araxá, data, elaborado/verificado/aprovado (☑ todas as folhas);
    título e folha nº por folha (desmarque o ☑). *Logo do cliente…* → PNG/JPG do cliente.
-4. Mais folhas: botão direito na aba 02 → *Duplicar*. Em cada folha: duplo clique no viewport → `VT` → `EV` → pan.
+4. **O desenho é feito só no Model.** O layout é a prancha (carimbo, legenda, notas, referências); o viewport só mostra
+   um recorte do model. Para pôr na folha: selecione no Model o que vai aparecer → *Na folha ▾* (comando `NF`) →
+   *Folha 02* ou *＋ Nova folha*. O viewport principal da folha enquadra a seleção em escala redonda (1:1, 1:2,5, 1:5…
+   em unidades do desenho por mm de papel) e fica travado. Folha nova ganha o Nº e o total (/NN) no carimbo sozinha.
+   No layout não se desenha nem se edita o model; ajuste fino do recorte: duplo clique no viewport → `VT` → zoom/pan ou `EV`.
 5. *Salvar*. Para outro cliente, repetir a partir do modelo (ou trocar só logo e campos num projeto existente).
 
 O modelo é gerado de um desenho entregue: `python tools/gerar_modelo_padrao.py <exemplo> <pasta> [--logo-araxa <png>]`

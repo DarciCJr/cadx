@@ -60,7 +60,7 @@ const layout = () => S.layouts.find((l) => l.name === S.space) || null;
 const view = () => (S.views[S.space] ||= { s: 1, ox: 0, oy: 0 });
 const curM = () => (S.vp ? mul(viewM(view()), S.vp.m) : viewM(view()));
 const work = () => (S.space === "Model" || S.vp ? S.model : layout().entities);
-const editableSpace = () => S.space === "Model" || !!S.vp;
+const editableSpace = () => S.space === "Model"; // o desenho é feito só no Model; no layout o viewport só enquadra
 const toS = (p) => ap(curM(), p);
 const toW = (sx, sy) => ap(inv(curM()), [sx, sy]);
 const keyOf = (e) => e.grp || e.handle;
@@ -758,8 +758,25 @@ function vpViews() {
   return out;
 }
 function dirtyCount() { const d = diff(); return d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length + d.attribs.length + d.deletes.length + (d.logo ? 1 : 0); }
+/** Nº da folha (campo N) e total (FL "/NN") do carimbo acompanham as folhas quando uma é criada ou excluída.
+ * Só mexe em campo que está no formato padrão (número / "/número"); valor escrito à mão fica. */
+function renumberSheets() {
+  const sig = S.layouts.map((l) => l.name).join("|");
+  if (sig === S.layoutSig) return;
+  S.layoutSig = sig;
+  const tot = String(S.layouts.length).padStart(2, "0");
+  S.layouts.forEach((L, i) => {
+    for (const f of L.fields || []) {
+      if (f.kind !== "carimbo") continue;
+      if (f.tag === "N" && /^\d{0,3}$/.test(f.value)) { const v = String(i + 1).padStart(2, "0"); if (f.value !== v) setField(L, f, v); }
+      if (f.tag === "FL" && /^\/?\s*\d{0,3}$/.test(f.value)) { const v = "/" + tot; if (f.value !== v) setField(L, f, v); }
+    }
+  });
+  renderStamp();
+}
 function updateDirty() {
   if (!S.doc) return;
+  renumberSheets();
   const d = diff(), parts = [[d.update, "editada(s)"], [d.add, "nova(s)"], [d.delete, "apagada(s)"], [d.ops, "operação(ões) em blocos/outros"],
     [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.views, "viewport(s) reenquadrado(s)"],
     [d.attribs, "campo(s) do carimbo"], [d.deletes, "layout(s) excluído(s)"], [d.logo ? [1] : [], "logo do cliente"]].filter(([a]) => a.length);
@@ -1090,7 +1107,7 @@ $("fileImport").onchange = async (ev) => {
     load({ ...j.drawing, session: S.doc.session, filename: S.doc.filename }, true);
     if (S.space === "Model") fit();  // o model importado pode estar longe do enquadramento anterior (modelo vazio)
     status(`Importados ${j.imported} objetos de ${j.source}. Gravado ${j.file}.`);
-    log(`Model de ${j.source} importado (${j.imported} objetos). Confira nas folhas: duplo clique no viewport, VT e EV para enquadrar.`);
+    log(`Model de ${j.source} importado (${j.imported} objetos). Para pôr numa prancha: selecione no Model e use "Na folha ▾".`);
   } catch (e) { status("Erro: " + e.message); alert(e.message); }
 };
 
@@ -1184,6 +1201,47 @@ function duplicateLayout() {
   setSpace(name);
   log(`Layout ${name} criado como cópia de ${src.name}. Ele vai para o arquivo ao salvar; Ctrl+Z desfaz.`);
 }
+// ------------------------------------------------------------ mostrar a seleção do Model numa prancha
+const NICE = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 7.5];
+/** menor escala "redonda" 1:N (N ≥ n) — mm de papel por unidade do desenho, como no CAD */
+function niceScale(n) {
+  const e = Math.pow(10, Math.floor(Math.log10(n)));
+  for (const m of [...NICE, 10]) if (m * e >= n * (1 - 1e-9)) return m * e;
+  return n;
+}
+const mainVp = (L) => L.viewports.filter(vpSavable).sort((a, b) => b.width * b.height - a.width * a.height)[0] || null;
+function toSheetMenu(ev) {
+  if (!S.doc) return;
+  if (S.space !== "Model") { setSpace("Model"); log("Selecione no Model o que vai para a prancha e use Na folha ▾ de novo."); return; }
+  if (!S.sel.size) { log("Na folha: selecione antes, no Model, o que vai aparecer na prancha (janela ou clique)."); return; }
+  const folhas = S.layouts.filter((L) => mainVp(L));
+  if (!folhas.length) { log("Nenhum layout com viewport neste arquivo. Parta do modelo padrão (MODELO_ARAXA_A1)."); return; }
+  const r = ev.currentTarget.getBoundingClientRect();
+  const tit = (L) => { const f = (L.fields || []).find((x) => /^SUBTIT/.test(x.tag) && x.value); return f ? ` · ${f.value}` : ""; };
+  popMenu(r.left, r.bottom + 2, [
+    ...folhas.map((L) => [`Folha ${L.name}${tit(L)}`, () => toSheet(L)]),
+    [`＋ Nova folha (cópia da ${folhas[folhas.length - 1].name})`, () => toSheet(null, folhas[folhas.length - 1])],
+  ], true);
+}
+function toSheet(L, base) {
+  const b = boundsOf(selItems()); if (!b) { log("Na folha: a seleção não tem extensão."); return; }
+  if (!L) {
+    if (S.sheets.length >= 50) { log("Limite de 50 layouts novos por gravação: salve antes de criar mais."); return; }
+    L = clone(base); L.name = nextLayoutName(base.name);
+    L.viewports.forEach((vp, i) => S.vpBase.set(vp, S.vpBase.get(base.viewports[i])));
+    const ch = change(); ch.sheet({ from: base.name, name: L.name }, L); commit(ch, `nova folha ${L.name}`);
+  }
+  const vp = mainVp(L);
+  if (!vp) { log(`A folha ${L.name} não tem viewport que possa ser enquadrado.`); return; }
+  const n = niceScale(0.95 * Math.max((b[2] - b[0]) / vp.width, (b[3] - b[1]) / vp.height, 1e-12)), k = 1 / n;
+  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  vp.m = [k, 0, 0, k, vp.center[0] - k * cx, vp.center[1] - k * cy]; vp.scale = k; vp.twist = 0; vp.locked = true;
+  setSpace(L.name); updateDirty();
+  const em = n < 10 ? ` — com o desenho em metros, 1:${+(n * 1000).toPrecision(4)}` : "";
+  log(`Folha ${L.name}: viewport mostra a seleção em 1:${fmtScale(k)} (unidades do desenho por mm de papel${em}) e fica travado. ` +
+    `Confira o título/escala da vista no painel Carimbo. Ajuste fino: duplo clique no viewport → VT. Grava ao salvar; outra seleção pode ir para outra folha.`);
+}
+
 function setSpace(name) {
   const first = !S.views[name];
   endCmd(); S.space = name; S.vp = null; S.sel.clear(); S.measure = null; S.snap = null;
@@ -1200,7 +1258,7 @@ function setVp(vp) {
   if (S.vp === vp) return;
   endCmd(); S.vp = vp; S.sel.clear(); S.snap = null; S.measure = null;
   showProps(); updateSelInfo(); updateBadge(); draw();
-  log(vp ? `MSPACE: viewport ativo (1:${fmtScale(vp.scale)}). Duplo clique fora ou PS volta ao papel.` : "PSPACE: papel.");
+  log(vp ? `Viewport ativo (1:${fmtScale(vp.scale)}): só ajusta o recorte do model que aparece na folha — VT destrava, zoom/pan reenquadram, EV dá a escala. Duplo clique fora volta à folha.` : "Folha (papel).");
 }
 function fmtScale(s) { return String(+(1 / s).toPrecision(4)); }
 function updateBadge() {
@@ -1211,7 +1269,7 @@ function updateBadge() {
       (S.vp.locked ? "travado: zoom e pan movem a folha (VT destrava para reenquadrar)"
         : vpSavable(S.vp) ? "destravado: zoom e pan reenquadram; grava ao salvar, já travado (VT trava)" : "destravado: viewport girado, o reenquadro não é salvo (VT trava)");
   }
-  else if (layout()) { b.hidden = false; b.style.background = "#3a434dcc"; b.textContent = `Layout ${S.space} · papel (só ver e medir) · duplo clique num viewport para trabalhar no model`; }
+  else if (layout()) { b.hidden = false; b.style.background = "#3a434dcc"; b.textContent = `Layout ${S.space} · prancha: carimbo e textos no painel Carimbo · o desenho é feito no Model (selecione lá → Na folha ▾) · duplo clique no viewport ajusta o recorte`; }
   else b.hidden = true;
 }
 
@@ -1451,7 +1509,7 @@ const ALIASES = {
   mirror: ["MI", "MIRROR", "ESPELHAR"], offset: ["O", "OFFSET"], trim: ["TR", "TRIM", "APARAR"], extend: ["EX", "EXTEND", "ESTENDER"],
   erase: ["E", "ERASE", "APAGAR", "DEL"], undo: ["U", "UNDO", "DESFAZER"], redo: ["REDO", "REFAZER"], fit: ["Z", "ZE", "ZOOM", "EXTENSAO"],
   bg: ["B", "FUNDO"], layers: ["LA", "LAYER"], newlayer: ["LN", "NOVOLAYER"], find: ["FIND", "LOCALIZAR"], ms: ["MS", "MSPACE"], ps: ["PS", "PSPACE"],
-  duplayout: ["DL", "DUPLAYOUT", "DUPLICARLAYOUT", "LAYOUT"], vpscale: ["EV", "VPSCALE"], vplock: ["VT", "VPTRAVA", "VPLOCK"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
+  duplayout: ["DL", "DUPLAYOUT", "DUPLICARLAYOUT", "LAYOUT"], tosheet: ["NAFOLHA", "NF"], vpscale: ["EV", "VPSCALE"], vplock: ["VT", "VPTRAVA", "VPLOCK"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
   png: ["PNG"], svg: ["SVG"], plot: ["PLOT", "PLOTAR", "PDF"], plotall: ["PDFTODAS", "PLOTTODAS"], save: ["SAVE", "QSAVE", "SALVAR"], regen: ["RE", "REGEN"], all: ["TODOS", "ALL"],
 };
 const CMD = {};
@@ -1459,7 +1517,7 @@ for (const [k, list] of Object.entries(ALIASES)) for (const a of list) CMD[a] = 
 
 function startCmd(name) {
   if (!S.doc) return;
-  if (!editableSpace() && name !== "measure") { log("No papel só dá para ver e medir. Use o Model ou dê duplo clique num viewport."); return; }
+  if (!editableSpace() && name !== "measure") { log("No layout não se desenha: o conteúdo é feito no Model. Selecione lá e use \"Na folha ▾\" para mostrá-lo numa prancha."); return; }
   endCmd();
   S.cmd = CMDS[name]() || null;
   document.querySelectorAll("[data-cmd]").forEach((b) => b.classList.toggle("active", !!S.cmd && b.dataset.cmd === name));
@@ -1517,6 +1575,7 @@ function runCommand(c, args = []) {
     case "ms": { const L = layout(); if (L && L.viewports.length) setVp(vpAt(S.mouse.sx, S.mouse.sy) || L.viewports[0]); break; }
     case "ps": setVp(null); break;
     case "duplayout": duplicateLayout(); break;
+    case "tosheet": toSheetMenu({ currentTarget: $("btnToSheet") }); break;
     case "vplock":
       if (!S.vp) { log("Ative um viewport (duplo clique) antes de VT."); break; }
       S.vp.locked = !S.vp.locked; updateBadge(); updateDirty();
@@ -1766,6 +1825,7 @@ document.querySelectorAll("[data-cmd]").forEach((b) => (b.onclick = () => { if (
 $("btnUndo").onclick = undo;
 $("btnRedo").onclick = redo;
 $("btnFit").onclick = fit;
+$("btnToSheet").onclick = toSheetMenu;
 $("btnBg").onclick = () => runCommand("bg");
 $("btnZoomIn").onclick = () => { const [w, h] = cssSize(); zoomAt(w / 2, h / 2, 1.25); };
 $("btnZoomOut").onclick = () => { const [w, h] = cssSize(); zoomAt(w / 2, h / 2, 1 / 1.25); };
@@ -1877,6 +1937,7 @@ function load(data, keepView) {
   const prevVp = S.vp && S.vp.handle, prevLayer = $("layer").value;
   S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = []; S.dels = []; S.logo = null;
   for (const L of S.layouts) for (const f of L.fields || []) f.v0 = f.value;
+  S.layoutSig = S.layouts.map((l) => l.name).join("|");
   S.vpBase = new Map(S.layouts.flatMap((L) => L.viewports.map((vp) => [vp, JSON.stringify(vp.m)])));
   S.sel.clear(); S.newId = 1;
   S.baseline = new Map(S.model.filter((e) => e.editable).map((e) => [e.handle, snapshot(e)]));
