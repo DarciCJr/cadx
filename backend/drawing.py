@@ -443,9 +443,7 @@ def _layouts(doc: Drawing, ctx: _Ctx) -> list[dict]:
                     v["color"] = _color(vp, v["layer"], ctx.layers, None)
                     vps.append(v)
             ents: list[dict] = []
-            _walk(layout, ctx, ents, False, None, 0)
-            for e in ents:
-                e["editable"] = False
+            _walk(layout, ctx, ents, True, None, 0)  # papel da folha: títulos, notas, linhas editáveis como no Model
             out.append({"name": name, "sheet": _sheet(layout), "viewports": vps, "entities": ents,
                         "fields": _fields(layout), "logo": _has_logo(layout)})
         except Exception:
@@ -592,6 +590,36 @@ def _matrix(m, what: str) -> Matrix44:
     if abs(a * d - b * c) < 1e-15:
         raise ChangeError(f"{what}: matriz degenerada")
     return Matrix44([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1])
+
+
+def _origin(name: str, sheets) -> str:
+    """Layout novo da mesma gravação → layout original de onde é cópia (segue cópia de cópia)."""
+    origin = {op["name"].strip().lower(): op["from"] for op in sheets if isinstance(op, dict) and isinstance(op.get("name"), str)}
+    seen = set()
+    while name.strip().lower() in origin and name.strip().lower() not in seen:
+        seen.add(name.strip().lower())
+        name = origin[name.strip().lower()]
+    return name
+
+
+def _in_space(doc: Drawing, layout, h) -> DXFGraphic | None:
+    """Entidade `h` do Model (layout None) ou do papel do layout dado."""
+    if layout is None:
+        return _in_msp(doc, h)
+    if not isinstance(h, str) or not isinstance(layout, str):
+        return None
+    try:
+        L = doc.layouts.get(layout.strip())
+    except Exception:
+        return None
+    e = doc.entitydb.get(h)
+    if e is None or not e.is_alive or L.is_modelspace or e.dxf.get("owner") != L.layout_key:
+        return None
+    return e
+
+
+def _space(doc: Drawing, layout):
+    return doc.modelspace() if layout is None else doc.paperspace(layout.strip())
 
 
 def _in_msp(doc: Drawing, h) -> DXFGraphic | None:
@@ -940,11 +968,25 @@ def validate(doc: Drawing, changes: dict) -> None:
         if isinstance(c, bool) or not isinstance(c, int) or not 1 <= c <= 255:
             raise ChangeError(f"layer {name}: cor ACI deve ser 1–255")
         layer_names.add(name)
+    sheets, dels = changes.get("sheets") or [], changes.get("deletes") or []
+    names = {n.lower() for n in doc.layouts.names() if n.lower() != "model"}
+    names |= {op["name"].strip().lower() for op in sheets if isinstance(op, dict) and isinstance(op.get("name"), str)}
+    names -= {n.strip().lower() for n in dels if isinstance(n, str)}
+
+    def lay(d, what):
+        """layout do item (None = Model); a folha tem de existir nesta gravação."""
+        L = d.get("layout") if isinstance(d, dict) else None
+        if L is None:
+            return None
+        if not isinstance(L, str) or L.strip().lower() not in names:
+            raise ChangeError(f"{what}: layout inexistente {L!r}")
+        return _origin(L, sheets)
+
     for i, d in enumerate(changes.get("update") or []):
         what = f"update {i}"
         if not isinstance(d, dict):
             raise ChangeError(f"{what}: formato inválido")
-        e = _in_msp(doc, d.get("handle"))
+        e = _in_space(doc, lay(d, what), d.get("handle"))
         if e is None or e.dxftype() not in EDITABLE:
             continue  # não editável ou fora do model space: ignorado (relatado em skipped)
         _check_fields(e.dxftype(), d, f"{what} ({d.get('handle')})", partial=True)
@@ -954,10 +996,14 @@ def validate(doc: Drawing, changes: dict) -> None:
         what = f"add {i}"
         if not isinstance(d, dict) or d.get("type") not in ADDABLE:
             raise ChangeError(f"{what}: tipo não suportado ({d.get('type') if isinstance(d, dict) else d!r})")
+        lay(d, what)
         _check_fields(d["type"], d, what, partial=False)
         if d.get("layer", "0") not in layer_names:
             raise ChangeError(f"{what}: layer inexistente {d.get('layer')!r}")
     for h in changes.get("delete") or []:
+        if isinstance(h, dict):
+            lay(h, "delete")
+            h = h.get("h")
         if not isinstance(h, str):
             raise ChangeError(f"delete: handle inválido ({h!r})")
     ids = set()
@@ -965,9 +1011,9 @@ def validate(doc: Drawing, changes: dict) -> None:
         what = f"op {i}"
         if not isinstance(op, dict) or op.get("op") not in ("xform", "copy", "del", "layer"):
             raise ChangeError(f"{what}: operação inválida")
-        h = op.get("h")
-        if not (isinstance(h, str) and (h in ids or _in_msp(doc, h) is not None)):
-            raise ChangeError(f"{what}: entidade {h!r} não está no model space")
+        h, L = op.get("h"), lay(op, what)
+        if not (isinstance(h, str) and (h in ids or _in_space(doc, L, h) is not None)):
+            raise ChangeError(f"{what}: entidade {h!r} não está {'no model space' if L is None else 'no layout ' + repr(op['layout'])}")
         if op["op"] in ("xform", "copy"):
             _matrix(op.get("m"), what)
         if op["op"] == "layer" and op.get("layer") not in layer_names:
@@ -1050,8 +1096,8 @@ def _apply_props(e: DXFGraphic, d: dict) -> None:
             e.closed = bool(d["closed"])
 
 
-def _add(doc: Drawing, d: dict):
-    msp = doc.modelspace()
+def _add(doc: Drawing, d: dict, msp=None):
+    msp = doc.modelspace() if msp is None else msp
     t = d["type"]
     attribs = {"layer": d.get("layer", "0")}
     if t == "LINE":
@@ -1157,39 +1203,46 @@ def apply_changes(doc: Drawing, changes: dict) -> dict:
         if ly["name"] not in doc.layers:
             doc.layers.add(ly["name"], color=ly.get("color", 7))
             stats["layers"] += 1
+    def find(d, h):  # entidade no Model ou no papel (layout novo: handle do original → da cópia)
+        L = d.get("layout") if isinstance(d, dict) else None
+        return _in_space(doc, L, h if L is None else _map_handle(L, h, hmaps))
+
     for d in changes.get("update") or []:
-        e = _in_msp(doc, d.get("handle"))
+        e = find(d, d.get("handle"))
         if e is None or e.dxftype() not in EDITABLE:
             stats["skipped"].append(d.get("handle"))
             continue
         _apply_props(e, d)
         stats["update"] += 1
     for h in changes.get("delete") or []:
-        e = _in_msp(doc, h)
+        d = h if isinstance(h, dict) else {}
+        h = d.get("h", h)
+        e = find(d, h)
         if e is None:
             stats["skipped"].append(h)
             continue
-        msp.delete_entity(e)
+        _space(doc, d.get("layout")).delete_entity(e)
         stats["delete"] += 1
     for d in changes.get("add") or []:
-        _add(doc, d)
+        _add(doc, d, _space(doc, d.get("layout")))
         stats["add"] += 1
     made: dict[str, DXFGraphic] = {}
     for op in changes.get("ops") or []:
-        e = made.get(op["h"]) or _in_msp(doc, op["h"])
+        e = made.get(op["h"]) or find(op, op["h"])
         if e is None or not e.is_alive:
             stats["skipped"].append(op["h"])
             continue
+        sp = _space(doc, op.get("layout"))
         try:
             if op["op"] == "del":
-                msp.delete_entity(e)
+                sp.delete_entity(e)
             elif op["op"] == "layer":
                 e.dxf.layer = op["layer"]
             elif op["op"] == "xform":
                 e.transform(_matrix(op["m"], "op"))
             else:  # copy
                 c = e.copy()
-                msp.add_entity(c)
+                sp.add_entity(c)
                 c.transform(_matrix(op["m"], "op"))
                 made[op["id"]] = c
             stats["ops"] += 1

@@ -270,3 +270,39 @@ def test_apagar_viewport_recusa_pedido_ruim(doc):
         with pytest.raises(drawing.ChangeError, match=msg):
             drawing.apply_changes(doc, {"vpdeletes": [bad]})
     assert len(_layout(drawing.to_json(doc))["viewports"]) == 1
+
+
+def test_papel_da_folha_editavel(doc):
+    """Títulos e notas criados no papel da folha: editar, apagar, mover e inserir (também na folha nova)."""
+    ps = doc.paperspace("FL-01")
+    tit = ps.add_text("TITULO VELHO", dxfattribs={"height": 5, "insert": (100, 100)})
+    lin = ps.add_line((0, 0), (50, 0))
+    ins = next(iter(ps.query("INSERT")))
+    j = drawing.to_json(doc)
+    ents = {e.get("handle"): e for e in _layout(j)["entities"]}
+    assert ents[tit.dxf.handle]["editable"] and ents[lin.dxf.handle]["editable"]
+    upd = dict(ents[tit.dxf.handle], text="PLANTA GERAL", layout="FL-01")
+    st = drawing.apply_changes(doc, {
+        "sheets": [{"from": "FL-01", "name": "FL-02"}],
+        "update": [upd],
+        "delete": [{"layout": "FL-01", "h": lin.dxf.handle}, {"layout": "FL-02", "h": lin.dxf.handle}],
+        "add": [{"type": "TEXT", "text": "NOTA 1", "insert": [700, 300], "height": 3, "layout": "FL-02"}],
+        "ops": [{"op": "xform", "h": ins.dxf.handle, "m": [1, 0, 0, 1, 10, 0], "layout": "FL-01"}],
+    })
+    assert st["update"] == 1 and st["delete"] == 2 and st["add"] == 1 and st["ops"] == 1, st
+    assert tit.dxf.text == "PLANTA GERAL" and not lin.is_alive and abs(ins.dxf.insert.x - 10.86) < 1e-9
+    fl2 = doc.paperspace("FL-02")
+    assert [t.dxf.text for t in fl2.query("TEXT")] == ["TITULO VELHO", "NOTA 1"]  # cópia do original + nota nova
+    assert not list(fl2.query("LINE")) and not any(e.dxf.text == "NOTA 1" for e in ps.query("TEXT"))
+    assert len(doc.modelspace().query("TEXT")) == 0  # nada vazou para o Model
+
+
+def test_papel_recusa_layout_ou_handle_errado(doc):
+    lin = doc.paperspace("FL-01").add_line((0, 0), (50, 0))
+    with pytest.raises(drawing.ChangeError, match="layout inexistente"):
+        drawing.apply_changes(doc, {"add": [{"type": "LINE", "start": [0, 0], "end": [1, 1], "layout": "FL-99"}]})
+    with pytest.raises(drawing.ChangeError, match="não está no layout"):  # handle do papel tratado como de outra folha
+        drawing.apply_changes(doc, {"ops": [{"op": "del", "h": lin.dxf.handle, "layout": "Layout1"}]})
+    with pytest.raises(drawing.ChangeError, match="model space"):  # sem layout = Model
+        drawing.apply_changes(doc, {"ops": [{"op": "del", "h": lin.dxf.handle}]})
+    assert lin.is_alive

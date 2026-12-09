@@ -95,6 +95,9 @@ o pedido inteiro antes de gravar (tudo ou nada) e grava sempre uma cópia `_AAAA
    do Model (sem seleção, o model todo), em escala redonda e travado. Grava ao salvar; Ctrl+Z desfaz.
    **Apagar viewport**: na folha, clique no viewport (fica laranja) → `Delete` (ou o botão no painel). Sai só a janela
    da folha; o model não muda. Ctrl+Z desfaz; grava ao salvar.
+   **Papel da folha** (títulos, notas, linhas, tabelas desenhadas no layout): edita-se na aba da folha como no Model —
+   selecionar, apagar, mover, copiar, trocar layer, texto novo (altura em mm do papel). Com viewport ativo (duplo clique
+   nele) só se ajusta o recorte. Folha com alteração não gravada: salve antes de duplicá-la.
 5. *Salvar*. Para outro cliente, repetir a partir do modelo (ou trocar só logo e campos num projeto existente).
 
 O modelo é gerado de um desenho entregue: `python tools/gerar_modelo_padrao.py <exemplo> <pasta> [--logo-araxa <png>]`
