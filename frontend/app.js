@@ -449,6 +449,11 @@ function render() {
   // tela (px CSS)
   g.setTransform(d, 0, 0, d, 0, 0);
   if (items.length === 1 && items[0].editable) for (const gr of grips(items[0])) { const [x, y] = toS(gr.p); g.fillStyle = "#2f6dff"; g.fillRect(x - 4, y - 4, 8, 8); }
+  if (S.pickVp && S.pickVp.p1 && S.mouse.in) {
+    const a = ap(viewM(view()), S.pickVp.p1);
+    g.strokeStyle = "#4fc3ff"; g.lineWidth = 1.5; g.setLineDash([6, 4]);
+    g.strokeRect(Math.min(a[0], S.mouse.sx), Math.min(a[1], S.mouse.sy), Math.abs(S.mouse.sx - a[0]), Math.abs(S.mouse.sy - a[1])); g.setLineDash([]);
+  }
   const fh = S.find.hits[S.find.i];
   if (fh) {
     const Mh = fh.vp ? mul(viewM(view()), fh.vp.m) : viewM(view()), cs = textCorners(fh.e).map((p) => ap(Mh, p));
@@ -645,7 +650,7 @@ const EDIT_KEYS = ["layer", "start", "end", "text", "height", "rotation", "inser
 const snapshot = (e) => JSON.stringify(EDIT_KEYS.reduce((o, k) => (k in e ? (o[k] = e[k], o) : o), {}));
 
 function change() {
-  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [], fields: [], logos: [], drops: [] };
+  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [], fields: [], logos: [], drops: [], vps: [] };
   ch.mod = (e) => { if (!ch.mods.has(e) && !ch.added.includes(e)) ch.mods.set(e, clone(e)); return e; };
   ch.add = (e) => { S.model.push(e); ch.added.push(e); return e; };
   ch.remove = (e) => { const i = S.model.indexOf(e); if (i >= 0) { S.model.splice(i, 1); ch.removed.push([e, i]); } };
@@ -654,11 +659,12 @@ function change() {
   ch.sheet = (op, L) => { S.sheets.push(op); S.layouts.push(L); ch.sheets.push([op, L]); };
   ch.field = (L, f, v) => { ch.fields.push([L, f, f.value, v]); setField(L, f, v); };
   ch.logo = (lg) => { ch.logos.push([S.logo, lg]); S.logo = lg; };
+  ch.vp = (L, vp) => { L.viewports.push(vp); S.newVps.push([L, vp]); ch.vps.push([L, vp]); };
   ch.dropLayout = (L, i, fresh) => { const r = [L, i, fresh]; ch.drops.push(r); dropLayout(r); };
   return ch;
 }
 function commit(ch, label) {
-  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length && !ch.fields.length && !ch.logos.length && !ch.drops.length) return;
+  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length && !ch.fields.length && !ch.logos.length && !ch.drops.length && !ch.vps.length) return;
   ch.after = new Map([...ch.mods.keys()].map((e) => [e, clone(e)]));
   ch.label = label; S.undo.push(ch); if (S.undo.length > 300) S.undo.shift(); S.redo = [];
   afterChange();
@@ -672,6 +678,10 @@ function undo() {
   for (const o of ch.ops) S.ops.splice(S.ops.lastIndexOf(o), 1);
   for (const l of ch.layers) { S.newLayers.splice(S.newLayers.indexOf(l), 1); S.doc.layers.splice(S.doc.layers.indexOf(l.info), 1); }
   for (const r of [...ch.drops].reverse()) restoreLayout(r);
+  for (const [L, vp] of [...ch.vps].reverse()) {
+    L.viewports.splice(L.viewports.indexOf(vp), 1); S.newVps.splice(S.newVps.findIndex((x) => x[1] === vp), 1);
+    if (S.vp === vp) S.vp = null;
+  }
   for (const [L, f, old] of [...ch.fields].reverse()) setField(L, f, old);
   for (const [old] of [...ch.logos].reverse()) S.logo = old;
   for (const [op, L] of [...ch.sheets].reverse()) {
@@ -686,6 +696,7 @@ function redo() {
   for (const e of ch.added) S.model.push(e);
   for (const [e] of ch.removed) { const i = S.model.indexOf(e); if (i >= 0) S.model.splice(i, 1); }
   for (const o of ch.ops) S.ops.push(o);
+  for (const [L, vp] of ch.vps) { L.viewports.push(vp); S.newVps.push([L, vp]); }
   for (const l of ch.layers) { S.newLayers.push(l); S.doc.layers.push(l.info); }
   for (const [op, L] of ch.sheets) { S.sheets.push(op); S.layouts.push(L); }
   for (const [L, f, , v] of ch.fields) setField(L, f, v);
@@ -736,7 +747,7 @@ function setLayerKeys(keys, name) {
 }
 
 function diff() {
-  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews(), attribs: fieldEdits(), deletes: S.dels.slice() };
+  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews(), viewports: newVpList(), attribs: fieldEdits(), deletes: S.dels.slice() };
   if (S.logo) ch.logo = { w: S.logo.w, h: S.logo.h, rects: S.logo.rects };
   for (const e of S.model) {
     if (!e.editable) continue;
@@ -752,12 +763,18 @@ const vpSavable = (vp) => vp.top_view !== false && !vp.twist;
 function vpViews() {
   const out = [];
   for (const L of S.layouts) for (const vp of L.viewports) {
-    if (!vpSavable(vp) || JSON.stringify(vp.m) === S.vpBase.get(vp)) continue;
+    if (vp.isNew || !vpSavable(vp) || JSON.stringify(vp.m) === S.vpBase.get(vp)) continue;
     out.push({ layout: L.name, h: vp.handle, center: ap(inv(vp.m), vp.center), height: vp.height / scaleOf(vp.m) });
   }
   return out;
 }
-function dirtyCount() { const d = diff(); return d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length + d.attribs.length + d.deletes.length + (d.logo ? 1 : 0); }
+/** viewports desenhados na folha nesta sessão (vão para o arquivo ao salvar) */
+function newVpList() {
+  return S.newVps.filter(([L]) => S.layouts.includes(L)).map(([L, vp]) => ({
+    layout: L.name, center: vp.center.slice(), width: vp.width, height: vp.height,
+    view_center: ap(inv(vp.m), vp.center), view_height: vp.height / scaleOf(vp.m), layer: vp.layer }));
+}
+function dirtyCount() { const d = diff(); return d.viewports.length + d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length + d.attribs.length + d.deletes.length + (d.logo ? 1 : 0); }
 /** Nº da folha (campo N) e total (FL "/NN") do carimbo acompanham as folhas quando uma é criada ou excluída.
  * Só mexe em campo que está no formato padrão (número / "/número"); valor escrito à mão fica. */
 function renumberSheets() {
@@ -778,7 +795,7 @@ function updateDirty() {
   if (!S.doc) return;
   renumberSheets();
   const d = diff(), parts = [[d.update, "editada(s)"], [d.add, "nova(s)"], [d.delete, "apagada(s)"], [d.ops, "operação(ões) em blocos/outros"],
-    [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.views, "viewport(s) reenquadrado(s)"],
+    [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.viewports, "viewport(s) novo(s)"], [d.views, "viewport(s) reenquadrado(s)"],
     [d.attribs, "campo(s) do carimbo"], [d.deletes, "layout(s) excluído(s)"], [d.logo ? [1] : [], "logo do cliente"]].filter(([a]) => a.length);
   $("dirty").textContent = parts.length ? "Não salvo: " + parts.map(([a, t]) => `${a.length} ${t}`).join(" · ") : "";
 }
@@ -1126,6 +1143,7 @@ function tabMenu(ev, name) {
   const go = (fn) => () => { if (S.space !== name) setSpace(name); fn(); };
   popMenu(ev.clientX, ev.clientY, [
     [`⧉ Duplicar "${name}"…`, go(duplicateLayout)],
+    ["＋ Novo viewport (desenhar na folha)", () => startNewVp(S.layouts.find((l) => l.name === name), null)],
     ["PDF deste layout", go(plotPdf)],
     [`PDF de todas as folhas (${S.layouts.length})`, plotAll],
     [`✕ Excluir "${name}"…`, () => deleteLayout(name), "danger", S.layouts.length <= 1],
@@ -1196,7 +1214,8 @@ function duplicateLayout() {
   }
   endCmd();
   const L = clone(src); L.name = name;
-  L.viewports.forEach((vp, i) => S.vpBase.set(vp, S.vpBase.get(src.viewports[i]))); // reenquadro já feito no original vai junto
+  L.viewports.forEach((vp, i) => S.vpBase.set(vp, S.vpBase.get(src.viewports[i])));
+  if (L.viewports.some((v) => v.isNew)) { L.viewports = L.viewports.filter((v) => !v.isNew); log("Viewport novo ainda não gravado não vai para a cópia: salve antes de duplicar se quiser levá-lo."); } // reenquadro já feito no original vai junto
   const ch = change(); ch.sheet({ from: src.name, name }, L); commit(ch, `duplicar layout ${name}`);
   setSpace(name);
   log(`Layout ${name} criado como cópia de ${src.name}. Ele vai para o arquivo ao salvar; Ctrl+Z desfaz.`);
@@ -1218,28 +1237,61 @@ function toSheetMenu(ev) {
   if (!folhas.length) { log("Nenhum layout com viewport neste arquivo. Parta do modelo padrão (MODELO_ARAXA_A1)."); return; }
   const r = ev.currentTarget.getBoundingClientRect();
   const tit = (L) => { const f = (L.fields || []).find((x) => /^SUBTIT/.test(x.tag) && x.value); return f ? ` · ${f.value}` : ""; };
+  const b = boundsOf(selItems());
+  const vpLabel = (vp, i) => `viewport ${i + 1} · ${Math.round(vp.width)}×${Math.round(vp.height)} mm · 1:${fmtScale(vp.scale)}`;
   popMenu(r.left, r.bottom + 2, [
-    ...folhas.map((L) => [`Folha ${L.name}${tit(L)}`, () => toSheet(L)]),
+    ...folhas.flatMap((L) => {
+      const vps = L.viewports.filter(vpSavable);
+      return vps.length === 1 ? [[`Folha ${L.name}${tit(L)}`, () => toSheet(L)]]
+        : vps.map((vp, i) => [`Folha ${L.name}${tit(L)} · ${vpLabel(vp, i)}`, () => toSheet(L, null, vp)]);
+    }),
+    ...S.layouts.map((L) => [`Folha ${L.name} · ＋ novo viewport (desenhe o retângulo na folha)`, () => startNewVp(L, b)]),
     [`＋ Nova folha (cópia da ${folhas[folhas.length - 1].name})`, () => toSheet(null, folhas[folhas.length - 1])],
   ], true);
 }
-function toSheet(L, base) {
+function toSheet(L, base, which) {
   const b = boundsOf(selItems()); if (!b) { log("Na folha: a seleção não tem extensão."); return; }
   if (!L) {
     if (S.sheets.length >= 50) { log("Limite de 50 layouts novos por gravação: salve antes de criar mais."); return; }
     L = clone(base); L.name = nextLayoutName(base.name);
     L.viewports.forEach((vp, i) => S.vpBase.set(vp, S.vpBase.get(base.viewports[i])));
+    L.viewports = L.viewports.filter((v) => !v.isNew);
     const ch = change(); ch.sheet({ from: base.name, name: L.name }, L); commit(ch, `nova folha ${L.name}`);
   }
-  const vp = mainVp(L);
+  const vp = which || mainVp(L);
   if (!vp) { log(`A folha ${L.name} não tem viewport que possa ser enquadrado.`); return; }
+  frameVp(vp, b);
+  setSpace(L.name); S.vp = null; updateBadge(); updateDirty();
+  const n = 1 / vp.scale, em = n < 10 ? ` — com o desenho em metros, 1:${+(n * 1000).toPrecision(4)}` : "";
+  log(`Folha ${L.name}: viewport mostra a seleção em 1:${fmtScale(vp.scale)} (unidades do desenho por mm de papel${em}) e fica travado. ` +
+    `Confira o título/escala da vista no painel Carimbo. Ajuste fino: duplo clique no viewport → VT. Grava ao salvar; outra seleção pode ir para outra folha.`);
+}
+/** enquadra a extensão b (model) no viewport, em escala redonda, travado */
+function frameVp(vp, b) {
   const n = niceScale(0.95 * Math.max((b[2] - b[0]) / vp.width, (b[3] - b[1]) / vp.height, 1e-12)), k = 1 / n;
   const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
   vp.m = [k, 0, 0, k, vp.center[0] - k * cx, vp.center[1] - k * cy]; vp.scale = k; vp.twist = 0; vp.locked = true;
-  setSpace(L.name); updateDirty();
-  const em = n < 10 ? ` — com o desenho em metros, 1:${+(n * 1000).toPrecision(4)}` : "";
-  log(`Folha ${L.name}: viewport mostra a seleção em 1:${fmtScale(k)} (unidades do desenho por mm de papel${em}) e fica travado. ` +
-    `Confira o título/escala da vista no painel Carimbo. Ajuste fino: duplo clique no viewport → VT. Grava ao salvar; outra seleção pode ir para outra folha.`);
+}
+/** novo viewport: o usuário desenha o retângulo na folha (2 cantos); a vista enquadra b (seleção) ou o model todo */
+function startNewVp(L, b) {
+  if (S.space !== L.name) setSpace(L.name);
+  S.vp = null; S.pickVp = { L, b: b || fitBounds(S.model, visibleEnt), p1: null }; updateBadge();
+  log(`Novo viewport na folha ${L.name}: clique o 1º canto e depois o canto oposto do retângulo (Esc cancela).`);
+}
+function pickVpClick(p) {
+  const pv = S.pickVp;
+  if (!pv.p1) { pv.p1 = p; log("Agora o canto oposto."); return; }
+  const x0 = Math.min(pv.p1[0], p[0]), x1 = Math.max(pv.p1[0], p[0]), y0 = Math.min(pv.p1[1], p[1]), y1 = Math.max(pv.p1[1], p[1]);
+  S.pickVp = null; S.pickVpAt = performance.now(); updateBadge();
+  if (x1 - x0 < 5 || y1 - y0 < 5) { log("Viewport pequeno demais (mínimo 5 × 5 mm): cancelado."); overlay(); return; }
+  if (!pv.b) { log("O model está vazio: nada para mostrar no viewport."); overlay(); return; }
+  const L = pv.L, ref = L.viewports.find((v) => !v.isNew && v.layer && v.layer !== "0") || L.viewports[0];
+  const vp = { handle: `newvp-${S.newId++}`, isNew: true, center: [(x0 + x1) / 2, (y0 + y1) / 2], width: x1 - x0, height: y1 - y0,
+    twist: 0, top_view: true, frozen: [], layer: ref ? ref.layer : "0", locked: true, m: [1, 0, 0, 1, 0, 0], scale: 1 };
+  frameVp(vp, pv.b);
+  const ch = change(); ch.vp(L, vp); commit(ch, `novo viewport em ${L.name}`);
+  const n = 1 / vp.scale, em = n < 10 ? ` — com o desenho em metros, 1:${+(n * 1000).toPrecision(4)}` : "";
+  log(`Viewport novo na folha ${L.name}, 1:${fmtScale(vp.scale)} (unidades do desenho por mm de papel${em}), travado. Grava ao salvar; Ctrl+Z desfaz. Ajuste fino: duplo clique nele → VT.`);
 }
 
 function setSpace(name) {
@@ -1269,6 +1321,7 @@ function updateBadge() {
       (S.vp.locked ? "travado: zoom e pan movem a folha (VT destrava para reenquadrar)"
         : vpSavable(S.vp) ? "destravado: zoom e pan reenquadram; grava ao salvar, já travado (VT trava)" : "destravado: viewport girado, o reenquadro não é salvo (VT trava)");
   }
+  else if (layout() && S.pickVp) { b.hidden = false; b.style.background = "#2f6db3cc"; b.textContent = `Novo viewport na folha ${S.space}: clique os dois cantos do retângulo · Esc cancela`; }
   else if (layout()) { b.hidden = false; b.style.background = "#3a434dcc"; b.textContent = `Layout ${S.space} · prancha: carimbo e textos no painel Carimbo · o desenho é feito no Model (selecione lá → Na folha ▾) · duplo clique no viewport ajusta o recorte`; }
   else b.hidden = true;
 }
@@ -1509,7 +1562,7 @@ const ALIASES = {
   mirror: ["MI", "MIRROR", "ESPELHAR"], offset: ["O", "OFFSET"], trim: ["TR", "TRIM", "APARAR"], extend: ["EX", "EXTEND", "ESTENDER"],
   erase: ["E", "ERASE", "APAGAR", "DEL"], undo: ["U", "UNDO", "DESFAZER"], redo: ["REDO", "REFAZER"], fit: ["Z", "ZE", "ZOOM", "EXTENSAO"],
   bg: ["B", "FUNDO"], layers: ["LA", "LAYER"], newlayer: ["LN", "NOVOLAYER"], find: ["FIND", "LOCALIZAR"], ms: ["MS", "MSPACE"], ps: ["PS", "PSPACE"],
-  duplayout: ["DL", "DUPLAYOUT", "DUPLICARLAYOUT", "LAYOUT"], tosheet: ["NAFOLHA", "NF"], vpscale: ["EV", "VPSCALE"], vplock: ["VT", "VPTRAVA", "VPLOCK"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
+  duplayout: ["DL", "DUPLAYOUT", "DUPLICARLAYOUT", "LAYOUT"], tosheet: ["NAFOLHA", "NF"], newvp: ["MV", "MVIEW", "NOVOVP"], vpscale: ["EV", "VPSCALE"], vplock: ["VT", "VPTRAVA", "VPLOCK"], ortho: ["ORTO", "ORTHO"], osnap: ["OSNAP", "OS"], grid: ["GRADE", "GRID"], lwt: ["LWT", "ESP"],
   png: ["PNG"], svg: ["SVG"], plot: ["PLOT", "PLOTAR", "PDF"], plotall: ["PDFTODAS", "PLOTTODAS"], save: ["SAVE", "QSAVE", "SALVAR"], regen: ["RE", "REGEN"], all: ["TODOS", "ALL"],
 };
 const CMD = {};
@@ -1576,6 +1629,7 @@ function runCommand(c, args = []) {
     case "ps": setVp(null); break;
     case "duplayout": duplicateLayout(); break;
     case "tosheet": toSheetMenu({ currentTarget: $("btnToSheet") }); break;
+    case "newvp": if (layout()) startNewVp(layout(), S.sel.size ? boundsOf(selItems()) : null); else log("MV: abra a aba da folha onde o viewport vai ficar (ou use Na folha ▾ a partir do Model)."); break;
     case "vplock":
       if (!S.vp) { log("Ative um viewport (duplo clique) antes de VT."); break; }
       S.vp.locked = !S.vp.locked; updateBadge(); updateDirty();
@@ -1619,6 +1673,7 @@ cv.addEventListener("mousedown", (ev) => {
     S.midClick = now;
   }
   if (ev.button === 1 || (ev.button === 0 && ev.altKey)) { S.drag = { kind: "pan", sx, sy }; return; }
+  if (ev.button === 0 && S.pickVp && layout()) { pickVpClick(ap(inv(viewM(view())), [sx, sy])); overlay(); return; }
   if (ev.button === 2) { if (S.cmd) { const v = $("cmd").value; $("cmd").value = ""; execute(v); } return; } // botão direito = Enter no comando
   const c = S.cmd;
   if (c && !c.selecting) {
@@ -1641,7 +1696,7 @@ cv.addEventListener("mousedown", (ev) => {
 });
 
 cv.addEventListener("dblclick", (ev) => {
-  if (!S.doc || ev.button !== 0 || S.cmd) return;
+  if (!S.doc || ev.button !== 0 || S.cmd || S.pickVp || performance.now() - (S.pickVpAt || 0) < 600) return;
   if (layout() && !hit(ev.offsetX, ev.offsetY)) { setVp(vpAt(ev.offsetX, ev.offsetY)); return; }
   const e = hit(ev.offsetX, ev.offsetY);
   if (e && e.insert && e.editable) { setSel([keyOf(e)]); const t = $("propBody").querySelector("input[type=text],textarea"); t && (t.focus(), t.select()); }
@@ -1685,6 +1740,7 @@ window.addEventListener("keydown", (ev) => {
   if (k === "F7") { ev.preventDefault(); toggle("grid"); return; }
   if (k === "F8") { ev.preventDefault(); toggle("ortho"); return; }
   if (typing()) return;
+  if (k === "Escape" && S.pickVp) { S.pickVp = null; updateBadge(); log("Novo viewport: cancelado."); overlay(); cmd.value = ""; return; }
   if (k === "Escape") { if (S.cmd || S.ask) { S.ask = null; cancelCmd(); } else { setSel([]); S.measure = null; S.find.hits = []; S.find.i = -1; $("findCount").textContent = ""; showProps(); } cmd.value = ""; overlay(); return; }
   if (ev.ctrlKey && low === "z") { ev.preventDefault(); undo(); return; }
   if (ev.ctrlKey && low === "y") { ev.preventDefault(); redo(); return; }
@@ -1935,7 +1991,7 @@ async function startEngine() {
 // ------------------------------------------------------------ abrir / salvar
 function load(data, keepView) {
   const prevVp = S.vp && S.vp.handle, prevLayer = $("layer").value;
-  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = []; S.dels = []; S.logo = null;
+  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = []; S.dels = []; S.logo = null; S.newVps = []; S.pickVp = null;
   for (const L of S.layouts) for (const f of L.fields || []) f.v0 = f.value;
   S.layoutSig = S.layouts.map((l) => l.name).join("|");
   S.vpBase = new Map(S.layouts.flatMap((L) => L.viewports.map((vp) => [vp, JSON.stringify(vp.m)])));

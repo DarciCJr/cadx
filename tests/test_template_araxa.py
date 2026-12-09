@@ -218,3 +218,37 @@ def test_pdf_de_todas_as_folhas(doc):
         assert f.page_count == n_folhas >= 2
         w, h = f[1].rect.width * 25.4 / 72, f[1].rect.height * 25.4 / 72
         assert (round(w), round(h)) == (841, 594)
+
+
+def _novo_vp(layout="FL-01", **kw):
+    v = {"layout": layout, "center": [700, 450], "width": 200, "height": 120, "view_center": [5300, 150], "view_height": 240}
+    v.update(kw)
+    return v
+
+
+def test_viewport_novo_na_folha_existente_e_na_nova(doc):
+    n0 = len(list(doc.paperspace("FL-01").viewports()))
+    j0 = len(_layout(drawing.to_json(doc))["viewports"])
+    st = drawing.apply_changes(doc, {"sheets": [{"from": "FL-01", "name": "FL-02"}],
+                                     "viewports": [_novo_vp(), _novo_vp("FL-02", view_center=[5000, 0])]})
+    assert st["viewports"] == 2
+    for name, cx in (("FL-01", 5300), ("FL-02", 5000)):
+        vps = list(doc.paperspace(name).viewports())
+        assert len(vps) == n0 + 1
+        v = vps[-1]
+        assert v.dxf.flags & 0x4000 and abs(v.dxf.view_center_point.x - cx) < 1e-9 and abs(v.dxf.width - 200) < 1e-9
+    j = drawing.to_json(doc)
+    assert len(_layout(j)["viewports"]) == j0 + 1
+
+
+@pytest.mark.parametrize("bad, msg", [
+    (_novo_vp("NAO-EXISTE"), "não existe"),
+    (_novo_vp(width=0), "width"),
+    (_novo_vp(view_center=[1, "x"]), "view_center"),
+    (_novo_vp(layer="LAYER-QUE-NAO-HA"), "layer"),
+])
+def test_viewport_novo_recusa_pedido_ruim(doc, bad, msg):
+    n0 = len(list(doc.paperspace("FL-01").viewports()))
+    with pytest.raises(drawing.ChangeError, match=msg):
+        drawing.apply_changes(doc, {"viewports": [bad]})
+    assert len(list(doc.paperspace("FL-01").viewports())) == n0

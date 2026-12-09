@@ -854,6 +854,44 @@ def _validate_views(doc: Drawing, views, sheets) -> None:
             raise ChangeError(f"{what}: altura da vista inválida")
 
 
+MAX_NEW_VIEWPORTS = 50
+
+
+def _validate_new_viewports(doc: Drawing, vps, sheets, dels) -> None:
+    """Viewport novo desenhado na folha: retângulo no papel + vista de topo (centro no model, altura)."""
+    if not isinstance(vps, list):
+        raise ChangeError("viewports: formato inválido")
+    if len(vps) > MAX_NEW_VIEWPORTS:
+        raise ChangeError(f"viewports: no máximo {MAX_NEW_VIEWPORTS} novos por gravação")
+    names = {n.lower() for n in doc.layouts.names() if n.lower() != "model"} - {d.lower() for d in dels}
+    names |= {op["name"].strip().lower() for op in sheets}
+    for i, v in enumerate(vps):
+        what = f"viewport novo {i}"
+        if not isinstance(v, dict) or not isinstance(v.get("layout"), str):
+            raise ChangeError(f"{what}: formato inválido")
+        if v["layout"].strip().lower() not in names:
+            raise ChangeError(f"{what}: layout {v['layout']!r} não existe")
+        for k in ("center", "view_center"):
+            c = v.get(k)
+            if not (isinstance(c, list) and len(c) == 2 and all(_finite(x) for x in c)):
+                raise ChangeError(f"{what}: {k} inválido")
+        for k in ("width", "height", "view_height"):
+            if not (_finite(v.get(k)) and 1e-6 < v[k] < 1e12):
+                raise ChangeError(f"{what}: {k} inválido")
+        if v.get("layer") is not None and not (isinstance(v["layer"], str) and v["layer"] in doc.layers):
+            raise ChangeError(f"{what}: layer {v.get('layer')!r} não existe")
+
+
+def add_viewport(layout, v: dict):
+    """Cria o viewport (travado, como os do template)."""
+    vp = layout.add_viewport(center=tuple(v["center"]), size=(v["width"], v["height"]),
+                             view_center_point=tuple(v["view_center"]), view_height=v["view_height"])
+    if v.get("layer"):
+        vp.dxf.layer = v["layer"]
+    vp.dxf.flags = vp.dxf.get("flags", 0) | 0x4000
+    return vp
+
+
 def _finite(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
@@ -871,6 +909,7 @@ def validate(doc: Drawing, changes: dict) -> None:
     _validate_deletes(doc, changes.get("deletes") or [], changes.get("sheets") or [])
     _validate_sheets(doc, changes.get("sheets") or [], changes.get("deletes") or [])
     _validate_views(doc, changes.get("views") or [], changes.get("sheets") or [])
+    _validate_new_viewports(doc, changes.get("viewports") or [], changes.get("sheets") or [], changes.get("deletes") or [])
     _validate_attribs(doc, changes.get("attribs") or [], changes.get("sheets") or [])
     _validate_logo(doc, changes.get("logo"))
     layer_names = {l.dxf.name for l in doc.layers}
@@ -1068,6 +1107,10 @@ def apply_changes(doc: Drawing, changes: dict) -> dict:
             continue
         set_viewport_view(vp, v["center"], v["height"])
         stats["views"] += 1
+    stats["viewports"] = 0
+    for v in changes.get("viewports") or []:
+        add_viewport(doc.paperspace(v["layout"].strip()), v)
+        stats["viewports"] += 1
     stats["attribs"] = 0
     for d in changes.get("attribs") or []:
         ins = _insert_in(doc, d["layout"].strip(), _map_handle(d["layout"], d["h"], hmaps))

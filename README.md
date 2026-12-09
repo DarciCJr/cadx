@@ -90,6 +90,9 @@ o pedido inteiro antes de gravar (tudo ou nada) e grava sempre uma cópia `_AAAA
    *Folha 02* ou *＋ Nova folha*. O viewport principal da folha enquadra a seleção em escala redonda (1:1, 1:2,5, 1:5…
    em unidades do desenho por mm de papel) e fica travado. Folha nova ganha o Nº e o total (/NN) no carimbo sozinha.
    No layout não se desenha nem se edita o model; ajuste fino do recorte: duplo clique no viewport → `VT` → zoom/pan ou `EV`.
+   Folha com vários viewports: o menu lista cada um (tamanho e escala). **Viewport novo**: *Na folha ▾* → *＋ novo viewport*
+   (ou botão direito na aba, ou `MV` na folha) → clique os dois cantos na prancha; ele já nasce enquadrando a seleção
+   do Model (sem seleção, o model todo), em escala redonda e travado. Grava ao salvar; Ctrl+Z desfaz.
 5. *Salvar*. Para outro cliente, repetir a partir do modelo (ou trocar só logo e campos num projeto existente).
 
 O modelo é gerado de um desenho entregue: `python tools/gerar_modelo_padrao.py <exemplo> <pasta> [--logo-araxa <png>]`

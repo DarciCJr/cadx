@@ -109,6 +109,7 @@ class SaveRequest(BaseModel):
     deletes: list[str] = []  # layouts excluídos (nomes)
     sheets: list[dict] = []  # layouts novos: [{"from": "FL-01", "name": "FL-03"}]
     views: list[dict] = []
+    viewports: list[dict] = []  # viewports novos: [{"layout", "center", "width", "height", "view_center", "view_height", "layer"}]
     attribs: list[dict] = []  # campos do carimbo: [{"layout", "h", "tag", "value"}]
     logo: dict | None = None  # logo do cliente vetorizado: {"w", "h", "rects": [[cor, x, y, w, h]]}  # reenquadrar viewport: [{"layout", "h", "center", "height"}]
     format: str = "dwg"  # dwg | dxf
