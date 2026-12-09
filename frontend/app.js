@@ -142,6 +142,30 @@ function boundsOf(list, filter) {
   return b;
 }
 const visibleEnt = (e) => S.layerOn.has(e.layer) && !e.hidden;
+/** Extensão para enquadrar: deixa de fora objetos perdidos muito longe do desenho (ex.: uma polilinha a 600 km,
+ * comum em desenhos com coordenadas UTM), que deixariam o desenho minúsculo. Só ignora se forem poucos (≤ 2%). */
+function fitBounds(list, filter) {
+  const qs = [];
+  for (const e of list) { if (filter && !filter(e)) continue; const q = bbox(e); if (q) qs.push([q, e]); }
+  if (!qs.length) return null;
+  const all = (arr) => arr.reduce((b, [q]) => (b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : q.slice()), null);
+  if (qs.length < 20) return all(qs);
+  const pct = (arr, f) => arr[Math.min(arr.length - 1, Math.floor(f * arr.length))];
+  const cx = qs.map(([q]) => (q[0] + q[2]) / 2).sort((a, b) => a - b), cy = qs.map(([q]) => (q[1] + q[3]) / 2).sort((a, b) => a - b);
+  const x0 = pct(cx, 0.05), x1 = pct(cx, 0.95), y0 = pct(cy, 0.05), y1 = pct(cy, 0.95);
+  const span = Math.max(x1 - x0, y1 - y0, 1e-6) * 3;
+  const near = (q) => (q[0] + q[2]) / 2 > x0 - span && (q[0] + q[2]) / 2 < x1 + span && (q[1] + q[3]) / 2 > y0 - span && (q[1] + q[3]) / 2 < y1 + span;
+  const keep = qs.filter(([q]) => near(q)), far = qs.filter(([q]) => !near(q));
+  if (!far.length || far.length > qs.length * 0.02) return all(qs);
+  const key = far.map(([, e]) => e.handle).join(",");
+  if (S.farWarned !== key) {
+    S.farWarned = key;
+    log(`Enquadramento ignorou ${far.length} objeto(s) muito longe do desenho: ` +
+      far.slice(0, 3).map(([, e]) => `${e.type} no layer ${e.layer} (handle ${e.handle})`).join("; ") +
+      (far.length > 3 ? "…" : "") + ". Provavelmente perdido(s) na origem; confira e apague se não for usado.");
+  }
+  return all(keep);
+}
 
 // ------------------------------------------------------------ texto (layout em unidades de altura)
 const TEXT_PITCH = 5 / 3;
@@ -238,7 +262,7 @@ function fit() {
   if (!S.doc) return;
   const [w, h] = cssSize();
   if (S.vp && !S.vp.locked) {
-    const b = boundsOf(S.model, visibleEnt); if (!b) return;
+    const b = fitBounds(S.model, visibleEnt); if (!b) return;
     const m = S.vp.m, k = scaleOf(m), Rm = [m[0] / k, m[1] / k, m[2] / k, m[3] / k];
     const nk = 0.95 * Math.min(S.vp.width / Math.max(b[2] - b[0], 1e-9), S.vp.height / Math.max(b[3] - b[1], 1e-9));
     const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], rc = [Rm[0] * c[0] + Rm[2] * c[1], Rm[1] * c[0] + Rm[3] * c[1]];
@@ -250,7 +274,7 @@ function fit() {
   const add = (q) => { if (q) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : q.slice(); };
   // layout: enquadra a folha (o que está fora dela, como blocos esquecidos longe, não conta)
   if (L) { add(L.sheet); if (!L.sheet) { L.viewports.forEach((vp) => add(vpRect(vp))); add(boundsOf(L.entities, visibleEnt)); } }
-  else add(boundsOf(S.model, visibleEnt));
+  else add(fitBounds(S.model, visibleEnt));
   fitRect(b || [0, 0, 100, 100], view(), w, h);
   draw();
 }
@@ -1064,6 +1088,7 @@ $("fileImport").onchange = async (ev) => {
   try {
     const j = await api.importModel(f, $("fmt").value);
     load({ ...j.drawing, session: S.doc.session, filename: S.doc.filename }, true);
+    if (S.space === "Model") fit();  // o model importado pode estar longe do enquadramento anterior (modelo vazio)
     status(`Importados ${j.imported} objetos de ${j.source}. Gravado ${j.file}.`);
     log(`Model de ${j.source} importado (${j.imported} objetos). Confira nas folhas: duplo clique no viewport, VT e EV para enquadrar.`);
   } catch (e) { status("Erro: " + e.message); alert(e.message); }
