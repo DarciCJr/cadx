@@ -449,6 +449,11 @@ function render() {
   // tela (px CSS)
   g.setTransform(d, 0, 0, d, 0, 0);
   if (items.length === 1 && items[0].editable) for (const gr of grips(items[0])) { const [x, y] = toS(gr.p); g.fillStyle = "#2f6dff"; g.fillRect(x - 4, y - 4, 8, 8); }
+  if (S.selVp && layout() && !S.vp && layout().viewports.includes(S.selVp)) {
+    const r = vpRect(S.selVp), a = ap(viewM(view()), [r[0], r[1]]), c = ap(viewM(view()), [r[2], r[3]]);
+    g.strokeStyle = "#ff9800"; g.lineWidth = 2.5; g.strokeRect(Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.abs(c[0] - a[0]), Math.abs(c[1] - a[1]));
+    g.fillStyle = "#ff9800"; for (const [x, y] of [[a[0], a[1]], [c[0], a[1]], [a[0], c[1]], [c[0], c[1]]]) g.fillRect(x - 4, y - 4, 8, 8);
+  }
   if (S.pickVp && S.pickVp.p1 && S.mouse.in) {
     const a = ap(viewM(view()), S.pickVp.p1);
     g.strokeStyle = "#4fc3ff"; g.lineWidth = 1.5; g.setLineDash([6, 4]);
@@ -650,7 +655,7 @@ const EDIT_KEYS = ["layer", "start", "end", "text", "height", "rotation", "inser
 const snapshot = (e) => JSON.stringify(EDIT_KEYS.reduce((o, k) => (k in e ? (o[k] = e[k], o) : o), {}));
 
 function change() {
-  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [], fields: [], logos: [], drops: [], vps: [] };
+  const ch = { mods: new Map(), added: [], removed: [], ops: [], layers: [], sheets: [], fields: [], logos: [], drops: [], vps: [], vpdrops: [] };
   ch.mod = (e) => { if (!ch.mods.has(e) && !ch.added.includes(e)) ch.mods.set(e, clone(e)); return e; };
   ch.add = (e) => { S.model.push(e); ch.added.push(e); return e; };
   ch.remove = (e) => { const i = S.model.indexOf(e); if (i >= 0) { S.model.splice(i, 1); ch.removed.push([e, i]); } };
@@ -659,12 +664,19 @@ function change() {
   ch.sheet = (op, L) => { S.sheets.push(op); S.layouts.push(L); ch.sheets.push([op, L]); };
   ch.field = (L, f, v) => { ch.fields.push([L, f, f.value, v]); setField(L, f, v); };
   ch.logo = (lg) => { ch.logos.push([S.logo, lg]); S.logo = lg; };
+  ch.dropVp = (L, vp) => {
+    const r = { L, vp, i: L.viewports.indexOf(vp), ni: S.newVps.findIndex((x) => x[1] === vp) };
+    L.viewports.splice(r.i, 1);
+    if (r.ni >= 0) S.newVps.splice(r.ni, 1); else S.vpDels.push(r);
+    if (S.vp === vp) S.vp = null; if (S.selVp === vp) S.selVp = null;
+    ch.vpdrops.push(r);
+  };
   ch.vp = (L, vp) => { L.viewports.push(vp); S.newVps.push([L, vp]); ch.vps.push([L, vp]); };
   ch.dropLayout = (L, i, fresh) => { const r = [L, i, fresh]; ch.drops.push(r); dropLayout(r); };
   return ch;
 }
 function commit(ch, label) {
-  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length && !ch.fields.length && !ch.logos.length && !ch.drops.length && !ch.vps.length) return;
+  if (!ch.mods.size && !ch.added.length && !ch.removed.length && !ch.ops.length && !ch.layers.length && !ch.sheets.length && !ch.fields.length && !ch.logos.length && !ch.drops.length && !ch.vps.length && !ch.vpdrops.length) return;
   ch.after = new Map([...ch.mods.keys()].map((e) => [e, clone(e)]));
   ch.label = label; S.undo.push(ch); if (S.undo.length > 300) S.undo.shift(); S.redo = [];
   afterChange();
@@ -678,6 +690,10 @@ function undo() {
   for (const o of ch.ops) S.ops.splice(S.ops.lastIndexOf(o), 1);
   for (const l of ch.layers) { S.newLayers.splice(S.newLayers.indexOf(l), 1); S.doc.layers.splice(S.doc.layers.indexOf(l.info), 1); }
   for (const r of [...ch.drops].reverse()) restoreLayout(r);
+  for (const r of [...ch.vpdrops].reverse()) {
+    r.L.viewports.splice(r.i, 0, r.vp);
+    if (r.ni >= 0) S.newVps.splice(r.ni, 0, [r.L, r.vp]); else S.vpDels.splice(S.vpDels.indexOf(r), 1);
+  }
   for (const [L, vp] of [...ch.vps].reverse()) {
     L.viewports.splice(L.viewports.indexOf(vp), 1); S.newVps.splice(S.newVps.findIndex((x) => x[1] === vp), 1);
     if (S.vp === vp) S.vp = null;
@@ -697,6 +713,7 @@ function redo() {
   for (const [e] of ch.removed) { const i = S.model.indexOf(e); if (i >= 0) S.model.splice(i, 1); }
   for (const o of ch.ops) S.ops.push(o);
   for (const [L, vp] of ch.vps) { L.viewports.push(vp); S.newVps.push([L, vp]); }
+  for (const r of ch.vpdrops) { r.L.viewports.splice(r.i, 1); if (r.ni >= 0) S.newVps.splice(r.ni, 1); else S.vpDels.push(r); }
   for (const l of ch.layers) { S.newLayers.push(l); S.doc.layers.push(l.info); }
   for (const [op, L] of ch.sheets) { S.sheets.push(op); S.layouts.push(L); }
   for (const [L, f, , v] of ch.fields) setField(L, f, v);
@@ -747,7 +764,7 @@ function setLayerKeys(keys, name) {
 }
 
 function diff() {
-  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews(), viewports: newVpList(), attribs: fieldEdits(), deletes: S.dels.slice() };
+  const cur = new Map(), ch = { update: [], delete: [], add: [], ops: S.ops.slice(), layers: S.newLayers.map((l) => ({ name: l.name, color: l.aci })), sheets: S.sheets.map((o) => ({ ...o })), views: vpViews(), viewports: newVpList(), vpdeletes: S.vpDels.filter((r) => S.layouts.includes(r.L)).map((r) => ({ layout: r.L.name, h: r.vp.handle })), attribs: fieldEdits(), deletes: S.dels.slice() };
   if (S.logo) ch.logo = { w: S.logo.w, h: S.logo.h, rects: S.logo.rects };
   for (const e of S.model) {
     if (!e.editable) continue;
@@ -774,7 +791,7 @@ function newVpList() {
     layout: L.name, center: vp.center.slice(), width: vp.width, height: vp.height,
     view_center: ap(inv(vp.m), vp.center), view_height: vp.height / scaleOf(vp.m), layer: vp.layer }));
 }
-function dirtyCount() { const d = diff(); return d.viewports.length + d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length + d.attribs.length + d.deletes.length + (d.logo ? 1 : 0); }
+function dirtyCount() { const d = diff(); return d.viewports.length + d.vpdeletes.length + d.update.length + d.delete.length + d.add.length + d.ops.length + d.layers.length + d.sheets.length + d.views.length + d.attribs.length + d.deletes.length + (d.logo ? 1 : 0); }
 /** Nº da folha (campo N) e total (FL "/NN") do carimbo acompanham as folhas quando uma é criada ou excluída.
  * Só mexe em campo que está no formato padrão (número / "/número"); valor escrito à mão fica. */
 function renumberSheets() {
@@ -795,7 +812,7 @@ function updateDirty() {
   if (!S.doc) return;
   renumberSheets();
   const d = diff(), parts = [[d.update, "editada(s)"], [d.add, "nova(s)"], [d.delete, "apagada(s)"], [d.ops, "operação(ões) em blocos/outros"],
-    [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.viewports, "viewport(s) novo(s)"], [d.views, "viewport(s) reenquadrado(s)"],
+    [d.layers, "layer(s) novo(s)"], [d.sheets, "layout(s) novo(s)"], [d.viewports, "viewport(s) novo(s)"], [d.vpdeletes, "viewport(s) apagado(s)"], [d.views, "viewport(s) reenquadrado(s)"],
     [d.attribs, "campo(s) do carimbo"], [d.deletes, "layout(s) excluído(s)"], [d.logo ? [1] : [], "logo do cliente"]].filter(([a]) => a.length);
   $("dirty").textContent = parts.length ? "Não salvo: " + parts.map(([a, t]) => `${a.length} ${t}`).join(" · ") : "";
 }
@@ -824,6 +841,14 @@ function editOne(e, fn, label) { const ch = change(); ch.mod(e); fn(e); touch(e)
 function showProps() {
   const box = $("propBody"); box.innerHTML = "";
   const items = selItems();
+  if (S.selVp && layout() && !S.vp) {
+    const v = S.selVp;
+    box.append(el("b", { textContent: "Viewport" }),
+      el("p", { className: "muted", textContent: `${Math.round(v.width)} × ${Math.round(v.height)} mm · 1:${fmtScale(v.scale)} · ${v.locked ? "travado" : "destravado"}${v.isNew ? " · novo (não salvo)" : ""}` }),
+      el("p", { className: "muted", textContent: "Duplo clique ajusta o recorte. Apagar tira só a janela da folha; o model não muda." }),
+      el("button", { textContent: "✕ Apagar viewport (Delete)", onclick: deleteVp }));
+    return;
+  }
   if (!items.length) {
     if (S.measure) box.append(el("b", { textContent: "Medida" }), el("pre", { textContent: measureText(S.measure.a, S.measure.b).replace(/ {2}/g, "\n") }),
       el("button", { textContent: "Copiar (Ctrl+C)", onclick: copyMeasure }));
@@ -1206,6 +1231,7 @@ function duplicateLayout() {
     return;
   }
   if (S.sheets.length >= 50) { log("Limite de 50 layouts novos por gravação: salve antes de criar mais."); return; }
+  if (S.vpDels.some((r) => r.L === src)) { log(`Há viewport apagado na ${src.name} ainda não gravado: salve antes de duplicar.`); return; }
   let name = nextLayoutName(src.name), err = "";
   for (;;) {
     const v = prompt(`${err}Duplicar "${src.name}" (folha, carimbo, viewports e plotagem).\nNome do novo layout:`, name);
@@ -1253,6 +1279,7 @@ function toSheet(L, base, which) {
   const b = boundsOf(selItems()); if (!b) { log("Na folha: a seleção não tem extensão."); return; }
   if (!L) {
     if (S.sheets.length >= 50) { log("Limite de 50 layouts novos por gravação: salve antes de criar mais."); return; }
+    if (S.vpDels.some((r) => r.L === base)) { log(`Há viewport apagado na ${base.name} ainda não gravado: salve antes de criar a folha nova.`); return; }
     L = clone(base); L.name = nextLayoutName(base.name);
     L.viewports.forEach((vp, i) => S.vpBase.set(vp, S.vpBase.get(base.viewports[i])));
     L.viewports = L.viewports.filter((v) => !v.isNew);
@@ -1271,6 +1298,12 @@ function frameVp(vp, b) {
   const n = niceScale(0.95 * Math.max((b[2] - b[0]) / vp.width, (b[3] - b[1]) / vp.height, 1e-12)), k = 1 / n;
   const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
   vp.m = [k, 0, 0, k, vp.center[0] - k * cx, vp.center[1] - k * cy]; vp.scale = k; vp.twist = 0; vp.locked = true;
+}
+function deleteVp() {
+  const L = layout(), vp = S.selVp; if (!L || !vp) return;
+  const ch = change(); ch.dropVp(L, vp); commit(ch, `apagar viewport da ${L.name}`);
+  showProps(); overlay();
+  log(`Viewport apagado da folha ${L.name} (o model não muda). Grava ao salvar; Ctrl+Z desfaz.`);
 }
 /** novo viewport: o usuário desenha o retângulo na folha (2 cantos); a vista enquadra b (seleção) ou o model todo */
 function startNewVp(L, b) {
@@ -1296,7 +1329,7 @@ function pickVpClick(p) {
 
 function setSpace(name) {
   const first = !S.views[name];
-  endCmd(); S.space = name; S.vp = null; S.sel.clear(); S.measure = null; S.snap = null;
+  endCmd(); S.space = name; S.vp = null; S.selVp = null; S.sel.clear(); S.measure = null; S.snap = null;
   renderSpaces(); renderStamp(); showProps(); updateSelInfo(); updateBadge();
   if (first) fit(); else draw();
 }
@@ -1308,7 +1341,7 @@ function vpAt(sx, sy) {
 }
 function setVp(vp) {
   if (S.vp === vp) return;
-  endCmd(); S.vp = vp; S.sel.clear(); S.snap = null; S.measure = null;
+  endCmd(); S.vp = vp; S.selVp = null; S.sel.clear(); S.snap = null; S.measure = null;
   showProps(); updateSelInfo(); updateBadge(); draw();
   log(vp ? `Viewport ativo (1:${fmtScale(vp.scale)}): só ajusta o recorte do model que aparece na folha — VT destrava, zoom/pan reenquadram, EV dá a escala. Duplo clique fora volta à folha.` : "Folha (papel).");
 }
@@ -1674,6 +1707,10 @@ cv.addEventListener("mousedown", (ev) => {
   }
   if (ev.button === 1 || (ev.button === 0 && ev.altKey)) { S.drag = { kind: "pan", sx, sy }; return; }
   if (ev.button === 0 && S.pickVp && layout()) { pickVpClick(ap(inv(viewM(view())), [sx, sy])); overlay(); return; }
+  if (ev.button === 0 && layout() && !S.vp && !S.cmd) { // na folha, clique escolhe o viewport (Delete apaga)
+    const v = vpAt(sx, sy); if (v !== S.selVp) { S.selVp = v; showProps(); overlay(); }
+    if (v) return;
+  }
   if (ev.button === 2) { if (S.cmd) { const v = $("cmd").value; $("cmd").value = ""; execute(v); } return; } // botão direito = Enter no comando
   const c = S.cmd;
   if (c && !c.selecting) {
@@ -1749,6 +1786,7 @@ window.addEventListener("keydown", (ev) => {
   if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
   const textEntry = S.cmd && S.cmd.wantsText && S.cmd.wantsText();
   if (empty && !S.cmd && !S.ask) {
+    if (k === "Delete" && S.selVp && layout() && !S.vp) { deleteVp(); return; }
     if (k === "Delete" && S.sel.size) { runCommand("erase"); return; }
     const arrows = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] };
     if (arrows[k]) { ev.preventDefault(); panBy(...arrows[k]); return; }
@@ -1991,7 +2029,7 @@ async function startEngine() {
 // ------------------------------------------------------------ abrir / salvar
 function load(data, keepView) {
   const prevVp = S.vp && S.vp.handle, prevLayer = $("layer").value;
-  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = []; S.dels = []; S.logo = null; S.newVps = []; S.pickVp = null;
+  S.doc = data; S.model = data.entities; S.layouts = data.layouts || []; S.undo = []; S.redo = []; S.ops = []; S.newLayers = []; S.sheets = []; S.dels = []; S.logo = null; S.newVps = []; S.pickVp = null; S.vpDels = []; S.selVp = null;
   for (const L of S.layouts) for (const f of L.fields || []) f.v0 = f.value;
   S.layoutSig = S.layouts.map((l) => l.name).join("|");
   S.vpBase = new Map(S.layouts.flatMap((L) => L.viewports.map((vp) => [vp, JSON.stringify(vp.m)])));

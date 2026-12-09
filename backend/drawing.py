@@ -882,6 +882,24 @@ def _validate_new_viewports(doc: Drawing, vps, sheets, dels) -> None:
             raise ChangeError(f"{what}: layer {v.get('layer')!r} não existe")
 
 
+def _validate_vp_deletes(doc: Drawing, dels, sheets) -> None:
+    """Viewports apagados da folha: [{"layout", "h"}]. Layout novo da mesma gravação: handle do original."""
+    if not isinstance(dels, list):
+        raise ChangeError("vpdeletes: formato inválido")
+    origin = {op["name"].strip().lower(): op["from"] for op in sheets}
+    for i, v in enumerate(dels):
+        if not isinstance(v, dict) or not isinstance(v.get("layout"), str) or not isinstance(v.get("h"), str):
+            raise ChangeError(f"viewport apagado {i}: formato inválido")
+        lay = v["layout"]
+        while lay.strip().lower() in origin:
+            lay = origin[lay.strip().lower()]
+        vp = _vp_in(doc, lay, v["h"])
+        if vp is None:
+            raise ChangeError(f"viewport apagado {i}: viewport {v['h']!r} não está no layout {v['layout']!r}")
+        if vp is doc.layouts.get(lay).main_viewport():
+            raise ChangeError(f"viewport apagado {i}: é a janela do próprio papel, não pode ser apagada")
+
+
 def add_viewport(layout, v: dict):
     """Cria o viewport (travado, como os do template)."""
     vp = layout.add_viewport(center=tuple(v["center"]), size=(v["width"], v["height"]),
@@ -910,6 +928,7 @@ def validate(doc: Drawing, changes: dict) -> None:
     _validate_sheets(doc, changes.get("sheets") or [], changes.get("deletes") or [])
     _validate_views(doc, changes.get("views") or [], changes.get("sheets") or [])
     _validate_new_viewports(doc, changes.get("viewports") or [], changes.get("sheets") or [], changes.get("deletes") or [])
+    _validate_vp_deletes(doc, changes.get("vpdeletes") or [], changes.get("sheets") or [])
     _validate_attribs(doc, changes.get("attribs") or [], changes.get("sheets") or [])
     _validate_logo(doc, changes.get("logo"))
     layer_names = {l.dxf.name for l in doc.layers}
@@ -1111,6 +1130,14 @@ def apply_changes(doc: Drawing, changes: dict) -> dict:
     for v in changes.get("viewports") or []:
         add_viewport(doc.paperspace(v["layout"].strip()), v)
         stats["viewports"] += 1
+    stats["vpdeletes"] = 0
+    for v in changes.get("vpdeletes") or []:
+        vp = _vp_in(doc, v["layout"].strip(), _map_handle(v["layout"], v["h"], hmaps))
+        if vp is None:
+            stats["skipped"].append(f"viewport {v['h']} em {v['layout']}")
+            continue
+        doc.paperspace(v["layout"].strip()).delete_entity(vp)
+        stats["vpdeletes"] += 1
     stats["attribs"] = 0
     for d in changes.get("attribs") or []:
         ins = _insert_in(doc, d["layout"].strip(), _map_handle(d["layout"], d["h"], hmaps))

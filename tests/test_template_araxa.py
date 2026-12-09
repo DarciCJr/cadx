@@ -252,3 +252,21 @@ def test_viewport_novo_recusa_pedido_ruim(doc, bad, msg):
     with pytest.raises(drawing.ChangeError, match=msg):
         drawing.apply_changes(doc, {"viewports": [bad]})
     assert len(list(doc.paperspace("FL-01").viewports())) == n0
+
+
+def test_apagar_viewport_na_folha_e_na_copia(doc):
+    j = drawing.to_json(doc)
+    h = _layout(j)["viewports"][0]["handle"]
+    st = drawing.apply_changes(doc, {"sheets": [{"from": "FL-01", "name": "FL-02"}],
+                                     "vpdeletes": [{"layout": "FL-01", "h": h}, {"layout": "FL-02", "h": h}]})
+    assert st["vpdeletes"] == 2
+    j = drawing.to_json(doc)
+    assert _layout(j)["viewports"] == [] and _layout(j, "FL-02")["viewports"] == []
+
+
+def test_apagar_viewport_recusa_pedido_ruim(doc):
+    main = doc.paperspace("FL-01").main_viewport().dxf.handle
+    for bad, msg in (({"layout": "FL-01", "h": "FFFF"}, "não está"), ({"layout": "FL-01", "h": main}, "próprio papel")):
+        with pytest.raises(drawing.ChangeError, match=msg):
+            drawing.apply_changes(doc, {"vpdeletes": [bad]})
+    assert len(_layout(drawing.to_json(doc))["viewports"]) == 1

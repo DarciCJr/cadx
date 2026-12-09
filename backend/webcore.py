@@ -57,7 +57,7 @@ def save(changes_json: str) -> str:
     doc = _S["doc"]
     changes = json.loads(changes_json)
     fmt = changes.pop("format", "dxf")
-    for k in ("update", "delete", "add", "ops", "layers", "sheets", "views", "viewports", "attribs", "deletes"):
+    for k in ("update", "delete", "add", "ops", "layers", "sheets", "views", "viewports", "vpdeletes", "attribs", "deletes"):
         changes.setdefault(k, [])
     drawing.validate(doc, changes)  # ChangeError: nada aplicado
     ext = ".dwg" if fmt == "dwg" and dwg_io.dwg_available() else ".dxf"
